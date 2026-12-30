@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [{"hooks":[
+      {"type":"command","command":"\"${PLUGIN_ROOT}/second-look\" observe","timeout":3,"statusMessage":"Second Look · track the task"}
+    ]}],
+    "PostToolUse": [{"matcher":".*","hooks":[
+      {"type":"command","command":"\"${PLUGIN_ROOT}/second-look\" observe","timeout":3,"statusMessage":"Second Look · check the result"},
+      {"type":"command","command":"\"${PLUGIN_ROOT}/second-look\" review","timeout":75,"async":true,"statusMessage":"Second Look · background model review"}
+    ]}],
+    "Stop": [{"hooks":[
+      {"type":"command","command":"\"${PLUGIN_ROOT}/second-look\" finish","timeout":40,"statusMessage":"Second Look · check consequential outcomes with the active model"}
+    ]}]
+  }
+}

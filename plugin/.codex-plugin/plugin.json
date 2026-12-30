@@ -1,0 +1,12 @@
+{
+  "name": "second-look",
+  "version": "0.2.0",
+  "description": "Surface consequential decisions for the user and quietly flag fixable gaps to Codex. Uses the active model for independent review when the model hooks are trusted.",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "Second Look",
+    "shortDescription": "Catch consequential decisions",
+    "category": "Productivity",
+    "capabilities": ["Hooks"]
+  }
+}

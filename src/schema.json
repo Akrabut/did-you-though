@@ -1,0 +1,14 @@
+{
+  "type":"object","additionalProperties":false,"required":["finding"],
+  "properties":{"finding":{"anyOf":[{"type":"null"},{
+    "type":"object","additionalProperties":false,
+    "required":["route","category","topic","subject","summary","urgent","evidence"],
+    "properties":{
+      "route":{"type":"string","enum":["human","model"]},
+      "category":{"type":"string","enum":["scope","release","verification","architecture","decision","side_effect","assumption","other"]},
+      "topic":{"type":"string"},"subject":{"type":"string"},"summary":{"type":"string"},"urgent":{"type":"boolean"},
+      "evidence":{"type":"array","items":{"type":"object","additionalProperties":false,
+        "properties":{"id":{"type":"string"},"quote":{"type":"string"}},"required":["id","quote"]}}
+    }
+  }]}}
+}

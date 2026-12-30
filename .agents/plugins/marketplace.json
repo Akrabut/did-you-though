@@ -1,0 +1,10 @@
+{
+  "name": "second-look-local",
+  "interface": {"displayName": "Second Look Local"},
+  "plugins": [{
+    "name":"second-look",
+    "source":{"source":"local","path":"./plugin"},
+    "policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"},
+    "category":"Productivity"
+  }]
+}
