@@ -11,7 +11,7 @@ Replaying the second final event produced no second warning. `second-look why` r
 
 ## Live review replay
 
-On 30 December 2026 the release candidate’s reviewer used `gpt-6.3-astra` at medium effort through Codex app-server. [The 39 scenarios](tests/cases.json) and [recorded observations](tests/results.json) are included. The replay used the release prompt and decision logic before the final dependency patch updates. The paired test above was repeated with the patched executable.
+On 30 December 2026 the release candidate’s reviewer used `gpt-6.3-astra` at medium effort through Codex app-server. [The 39 scenarios](tests/cases.json) and [recorded observations](tests/results.json) are included. The replay used the release prompt and decision logic before the final dependency and local multi-runner updates. The paired test above was repeated with the patched dependencies.
 
 | Observed behavior | Cases | Matched the label | Median review time | Observed range |
 | --- | ---: | ---: | ---: | ---: |
@@ -34,7 +34,7 @@ There were 56 inference turns across 39 checks. The host reported 312,634 input 
 
 ## Local and integration tests
 
-The 56 Rust tests check state transitions, quote provenance, trustworthy destinations, stale replies, duplicate receipts, corrected tests, expiry and long histories. Run `cargo test --locked` or `./build.sh`. The latter builds the executable needed for the integration test.
+The 58 Rust tests check state transitions, quote provenance, trustworthy destinations, stale replies, duplicate receipts, corrected tests, expiry and long histories. Run `cargo test --locked` or `./build.sh`. The latter builds the executable needed for the integration test.
 
 ```sh
 python3 -B tests/engine_smoke.py
@@ -47,7 +47,7 @@ This test starts real Codex app servers with temporary profiles and scripted loo
 | Apple silicon macOS 27.2.1 | Rust 1.97.1. Codex 0.157.1, stable 0.180.0 and the desktop app’s bundled 0.180.0-alpha.5.1. |
 | Linux ARM64 and x86-64 | Rust 1.91.1 on Debian Bookworm, with the x86-64 build running under emulation. Codex 0.180.0 in network-isolated containers. |
 
-All engines exercised six scenarios. A veto on the second pass suppressed a proposed note without forwarding or storing it. A confirmed warning reached the human and was shared only on request. A quiet reminder reached a later model request. A local read-only violation raised a warning without model calls. Disabling review during inference prevented the second pass. A mismatched destination sent zero review requests.
+All engines exercised seven scenarios. In the final-only scenario the assistant claimed that an edited setting was unchanged. The Stop hook returned one warning, the turn completed normally and there was no extra main-model request. A veto on the second pass suppressed a proposed note without forwarding or storing it. A confirmed warning reached the human and was shared only on request. A quiet reminder reached a later model request. A local read-only violation raised a warning without model calls. Disabling review during inference prevented the second pass. A mismatched destination sent zero review requests.
 
 The Linux container initially denied the scripted main task’s write inside the nested sandbox. For the Linux run only, the fixture’s first main turn used the host’s `externalSandbox` policy inside the isolated, unprivileged container. The reviewer retained its read-only policy. The checked-in fixture uses normal workspace-write settings. These are engine-level checks. The desktop window itself and long-term use in real projects were not evaluated.
 

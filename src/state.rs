@@ -64,8 +64,10 @@ pub struct Turn {
     pub done: bool,
     pub read_only: bool,
     pub read_only_warned: bool,
-    pub tests: Option<(String, String)>,
-    pub pr: Option<(u64, String)>,
+    // New keys keep earlier single-result thread records readable on upgrade.
+    pub test_failures: Vec<(String, String)>,
+    pub unmerged_prs: Vec<(u64, String)>,
+    pub pr_directory: String,
     pub steps: usize,
     pub changes: usize,
     pub reads: Vec<(String, String)>,

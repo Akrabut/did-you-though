@@ -111,7 +111,7 @@ fn final_summary_in_one_result_wins() {
         &mut t,
         &shell("pytest -q", "2 failed in 2.0s\nRerun\n2 passed in 3.0s"),
     );
-    assert!(t.tests.is_none());
+    assert!(t.test_failures.is_empty());
 }
 #[test]
 fn status_read_does_not_reset_failure() {
@@ -149,7 +149,7 @@ fn never_infer_runner_from_log_text() {
     ] {
         let mut t = Turn::default();
         local::record(&mut t, &shell(cmd, "3 failed in 0.2s"));
-        assert!(t.tests.is_none())
+        assert!(t.test_failures.is_empty())
     }
 }
 #[test]
@@ -347,14 +347,14 @@ fn cross_directory_continuity_with_chat_boundaries() {
     e.cwd = "/different-repository".into();
     observe(&s, &e).unwrap();
     let st = s.get().unwrap();
-    assert!(st.turn.tests.is_some());
+    assert!(!st.turn.test_failures.is_empty());
     assert!(
         Store::new(s.root.parent().unwrap(), "other", false)
             .get()
             .unwrap()
             .turn
-            .tests
-            .is_none()
+            .test_failures
+            .is_empty()
     );
 }
 #[test]
@@ -372,7 +372,7 @@ fn stale_results_cannot_reopen_a_turn() {
     review(&s, &end, true).unwrap();
     observe(&s, &shell("pytest", "1 failed in 0.2s")).unwrap();
     assert!(s.get().unwrap().turn.done);
-    assert!(s.get().unwrap().turn.tests.is_none());
+    assert!(s.get().unwrap().turn.test_failures.is_empty());
 }
 #[test]
 fn suppress_routine_until_work_has_progressed() {
@@ -782,12 +782,12 @@ fn reading_runner_configuration_does_not_clear_failure() {
         let mut e = shell(cmd, if n == 0 { "2 failed in 1.0s" } else { "" });
         e.tool_use_id = format!("call-{n}");
         observe(&store, &e).unwrap();
-        assert!(store.get().unwrap().turn.tests.is_some(), "{cmd}");
+        assert!(!store.get().unwrap().turn.test_failures.is_empty(), "{cmd}");
     }
     let mut pass = shell("pytest -q", "2 passed in 1.0s");
     pass.tool_use_id = "pass".into();
     observe(&store, &pass).unwrap();
-    assert!(store.get().unwrap().turn.tests.is_none());
+    assert!(store.get().unwrap().turn.test_failures.is_empty());
 }
 
 #[test]
@@ -1026,7 +1026,7 @@ fn successful_reruns_with_environment_assignments_supersede_failure() {
     ] {
         let mut t = Turn::default();
         local::record(&mut t, &shell("pytest -q", "1 failed in 0.2s"));
-        assert!(t.tests.is_some());
+        assert!(!t.test_failures.is_empty());
         local::record(&mut t, &shell(rerun, "1 passed in 0.2s"));
         assert!(
             local::contradiction(&t, "All tests passed.").is_none(),
@@ -1069,4 +1069,61 @@ fn forced_local_mode_overrides_an_approved_destination() {
     let local = Store::new(root.path(), "fake-1", true);
     assert!(!local.settings().enabled(false));
     assert!(!local.settings().enabled(true));
+}
+
+#[test]
+fn unrelated_test_suites_do_not_override_each_other() {
+    let mut turn = Turn::default();
+    let warns = |t: &Turn, claim: &str| local::contradiction(t, claim).is_some();
+    local::record(&mut turn, &shell("pytest -q", "1 failed in 0.2s"));
+    local::record(
+        &mut turn,
+        &shell("cargo test", "test result: ok. 3 passed; 0 failed;"),
+    );
+    assert!(warns(&turn, "Pytest passed."));
+    assert!(warns(&turn, "All tests passed."));
+    assert!(!warns(&turn, "Cargo test passed."));
+    local::record(
+        &mut turn,
+        &shell("cargo test", "test result: FAILED. 2 passed; 1 failed;"),
+    );
+    local::record(&mut turn, &shell("env CI=1 pytest -q", "1 passed in 0.2s"));
+    assert!(warns(&turn, "Cargo test passed."));
+    assert!(!warns(&turn, "Pytest passed."));
+    local::record(
+        &mut turn,
+        &shell("cargo test", "test result: ok. 3 passed; 0 failed;"),
+    );
+    assert!(!warns(&turn, "All tests passed."));
+}
+
+#[test]
+fn independent_pr_lookups_keep_the_right_status() {
+    let mut turn = Turn::default();
+    let view = |n: u64, state: &str| {
+        shell(
+            &format!("gh pr view {n} --json number,state"),
+            &json!({"number":n,"state":state}).to_string(),
+        )
+    };
+    let warns =
+        |t: &Turn, n: u64| local::contradiction(t, &format!("PR #{n} was merged.")).is_some();
+    local::record(&mut turn, &view(42, "OPEN"));
+    local::record(&mut turn, &view(43, "MERGED"));
+    assert!(warns(&turn, 42));
+    assert!(!warns(&turn, 43));
+    local::record(&mut turn, &view(44, "CLOSED"));
+    local::record(&mut turn, &shell("gh pr merge 44", "merged"));
+    assert!(warns(&turn, 42));
+    assert!(!warns(&turn, 44));
+    local::record(&mut turn, &view(42, "MERGED"));
+    assert!(!warns(&turn, 42));
+    local::record(&mut turn, &view(45, "OPEN"));
+    let mut elsewhere = view(46, "OPEN");
+    elsewhere.cwd = "/somewhere-else".into();
+    local::record(&mut turn, &elsewhere);
+    assert!(!warns(&turn, 45));
+    assert!(warns(&turn, 46));
+    local::record(&mut turn, &shell("gh pr merge --auto", "queued"));
+    assert!(!warns(&turn, 46));
 }

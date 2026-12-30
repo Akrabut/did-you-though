@@ -171,8 +171,9 @@ fn current(s: &Session, snapshot: &Session, finish: bool) -> bool {
         && s.turn.done == finish
         && s.turn.changes == snapshot.turn.changes
         && s.turn.revisions == snapshot.turn.revisions
-        && s.turn.tests == snapshot.turn.tests
-        && s.turn.pr == snapshot.turn.pr
+        && s.turn.test_failures == snapshot.turn.test_failures
+        && s.turn.unmerged_prs == snapshot.turn.unmerged_prs
+        && s.turn.pr_directory == snapshot.turn.pr_directory
         && s.turn.goal == snapshot.turn.goal
 }
 

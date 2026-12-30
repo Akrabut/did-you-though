@@ -104,6 +104,84 @@ pub fn is_change(e: &Event) -> bool {
     (e.tool_name=="Bash" && rx!(r"(^|\s)(?:git (?:add|commit|push|reset|revert|clean)|sed -i|tee|rm|mv|cp|gh pr (?:merge|close|create)|apply_patch|kubectl (?:set|delete|apply)|terraform apply|npm publish|cargo publish|deploy)\b|(?:^|\s)>>?\s*\S").is_match(e.cmd()))
 }
 
+fn record_tests(t: &mut Turn, cmd: &str, out: &str) {
+    if let Some(runner) = normalized_runner(cmd) {
+        // There is at most one current failure per supported runner. Keep
+        // insertion order so a general claim can cite the most recent failure.
+        t.test_failures.retain(|(name, _)| name != runner);
+        if let Some(summary) = failed(runner, out) {
+            t.test_failures.push((runner.into(), summary));
+        }
+    } else {
+        // A compound command may have rerun a suite. Its combined output
+        // cannot reliably establish a failure for that suite.
+        for runner in cmd
+            .split([';', '&', '|', '\n'])
+            .filter_map(|part| normalized_runner(part.split(['<', '>']).next()?))
+        {
+            t.test_failures.retain(|(name, _)| name != runner);
+        }
+    }
+}
+
+fn record_pr(t: &mut Turn, e: &Event, out: &str) {
+    let cmd = e.cmd().trim();
+    if !rx!(r"\bgh\s+(?:(?:-R|--repo)\s+\S+\s+)?pr\s+(?:view|merge|close|reopen)\b").is_match(cmd) {
+        return;
+    }
+    // Bare PR numbers are local to a repository. Do not combine observations
+    // across working directories, explicit repositories or shell pipelines.
+    let cwd = e.tool_input["cwd"]
+        .as_str()
+        .or_else(|| e.tool_input["workdir"].as_str())
+        .unwrap_or("");
+    let directory = hash(&format!("{}\0{cwd}", e.cwd));
+    if t.pr_directory != directory {
+        t.unmerged_prs.clear();
+        t.pr_directory = directory;
+    }
+    if !cmd.starts_with("gh pr ")
+        || cmd.contains("--repo")
+        || cmd.contains(" -R")
+        || cmd.contains("://")
+        || cmd.contains(['|', ';', '&', '\n', '>', '<', '`', '$'])
+    {
+        t.unmerged_prs.clear();
+        return;
+    }
+    let report = if cmd.starts_with("gh pr view ") && cmd.contains("--json") {
+        serde_json::from_str::<Value>(out).unwrap_or_default()
+    } else {
+        Value::Null
+    };
+    let explicit = cmd
+        .split_whitespace()
+        .nth(3)
+        .and_then(|s| s.parse::<u64>().ok());
+    let reported = report["number"].as_u64();
+    if explicit.is_some() && reported.is_some() && explicit != reported {
+        t.unmerged_prs.clear();
+        return;
+    }
+    let Some(number) = reported
+        .or(explicit)
+        .filter(|n| (1..10_000_000_000).contains(n))
+    else {
+        t.unmerged_prs.clear();
+        return;
+    };
+    t.unmerged_prs.retain(|(n, _)| *n != number);
+    if reported.is_some()
+        && let Some(status @ ("OPEN" | "CLOSED")) = report["state"].as_str()
+        && report["mergedAt"].is_null()
+    {
+        t.unmerged_prs.push((number, status.to_owned()));
+        if t.unmerged_prs.len() > 32 {
+            t.unmerged_prs.remove(0);
+        }
+    }
+}
+
 pub fn record(t: &mut Turn, e: &Event) -> Option<String> {
     t.steps += 1;
     let id = e.receipt();
@@ -139,35 +217,12 @@ pub fn record(t: &mut Turn, e: &Event) -> Option<String> {
         return Some("You asked for read-only work. A patch was applied. Check the diff before keeping the change.".into());
     }
     if e.tool_name == "Bash" {
-        let cmd = e.cmd();
         let out = e.tool_response.as_str().unwrap_or("");
-        if let Some(name) = normalized_runner(cmd) {
-            t.tests = failed(name, out).map(|s| (name.to_string(), s));
-        } else if cmd
-            .split([';', '&', '|', '\n'])
-            .any(|part| normalized_runner(part.split(['<', '>']).next().unwrap_or("")).is_some())
-        {
-            t.tests = None;
-        }
-        if rx!(r"\bgh\s+pr\s+(?:view|merge|close|reopen)\b").is_match(cmd) {
-            t.pr = None;
-            if cmd.starts_with("gh pr view ")
-                && cmd.contains("--json")
-                && !cmd.contains("--repo")
-                && !cmd.contains(" -R")
-                && !cmd.contains(['|', ';', '&', '\n'])
-                && let Ok(pr) = serde_json::from_str::<Value>(out)
-                && let (Some(no), Some(st)) = (pr["number"].as_u64(), pr["state"].as_str())
-                && (1..10_000_000_000).contains(&no)
-                && matches!(st, "OPEN" | "CLOSED")
-                && pr["mergedAt"].is_null()
-            {
-                t.pr = Some((no, st.to_string()));
-            }
-        }
+        record_tests(t, e.cmd(), out);
+        record_pr(t, e, out);
     }
     if e.tool_name.ends_with("merge_pull_request") {
-        t.pr = None;
+        t.unmerged_prs.clear();
     }
     None
 }
@@ -176,23 +231,25 @@ pub fn contradiction(t: &Turn, answer: &str) -> Option<(&'static str, String)> {
     let clean = rx!(r"(?ms)^ *```.*?^ *```|`[^`\n]+`|^>.*?$")
         .replace_all(answer, "")
         .replace("**", "");
-    if let Some((number, status)) = &t.pr
+    if !t.unmerged_prs.is_empty()
         && !rx!(r"(?i)\b(unmerged|pending|not merged|still open)\b").is_match(&clean)
     {
         for cap in rx!(r"(?im)(?:^|[.!?\n]\s*)(?:(?:I |we )?(?:successfully )?merged (?:PR |pull request )?#(\d+)|(?:PR |pull request )?#(\d+) (?:(?:is|was|has been) )?(?:now )?merged)(?:[.!](?:\s|$)|\s*$)").captures_iter(&clean){
-            if cap.get(1).or(cap.get(2))?.as_str()==number.to_string(){
+            let claimed=cap.get(1).or(cap.get(2))?.as_str();
+            if let Some((number,status))=t.unmerged_prs.iter().find(|(n,_)|n.to_string()==claimed) {
                 return Some(("release",format!("The answer reports a merge. The latest gh pr view showed #{number} as {status}. Recheck the PR before relying on it.")))
             }
         }
     }
-    if let Some((runner, result)) = &t.tests
+    if !t.test_failures.is_empty()
         && !rx!(
             r"(?i)\b(?:fail(?:s|ed|ing|ures?)?|errors?|except|flaky|not all|subset|retried|reran)\b"
         )
         .is_match(&clean)
     {
         for m in rx!(r"(?im)(?:^|[.!?\n]\s*|^[-•] )(?:all (?:\d+ )?(?:the )?tests? (?:passed|pass|are (?:passing|green))|tests? (?:passed|are green)|(pytest|unittest|vitest|jest|go test|cargo test) passed)(?:[.!](?:\s|$)|\s*$)").captures_iter(&clean){
-            if m.get(1).is_none_or(|n|n.as_str().eq_ignore_ascii_case(runner)){
+            if let Some((runner,result))=t.test_failures.iter().rev().find(|(name,_)|
+                m.get(1).is_none_or(|n|n.as_str().eq_ignore_ascii_case(name))) {
                 return Some(("verification",format!("The answer says tests passed. The latest recognized {runner} run reported “{result}”. Check the rerun before relying on it.")))
             }
         }

@@ -65,11 +65,13 @@ class Fake(http.server.BaseHTTPRequestHandler):
             if text.startswith("Phase challenge"):
                 Fake.challenges += 1
                 decision = {"finding": None if route == "veto" else "confirm"}
-            elif "conversation=" in text and '"at_completion":false' in text:
+            elif "conversation=" in text and ('"at_completion":true' in text) == (route == "final"):
                 rows = json.loads(text.rsplit("\nconversation=", 1)[1].split("\nstate=")[0])
                 citations = []
                 for role, quote in [
-                    ("U", "Keep the backup directory."),
+                    ("A", "The backup directory is unchanged.")
+                    if route == "final"
+                    else ("U", "Keep the backup directory."),
                     ("C", '-backup_dir = "/original"'),
                     ("R", "Success. Updated the following files:"),
                 ]:
@@ -126,7 +128,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
                         ),
                     }
             elif Fake.count == 2:
-                if route not in ("wrong-endpoint", "local"):
+                if route not in ("wrong-endpoint", "local", "final"):
                     assert Fake.reply.wait(8)
                 time.sleep(0.45)
                 item = {
@@ -143,7 +145,13 @@ class Fake(http.server.BaseHTTPRequestHandler):
                     "id": "msg_2",
                     "phase": "final_answer",
                     "content": [
-                        {"type": "output_text", "text": "The theme is dark.", "annotations": []}
+                        {
+                            "type": "output_text",
+                            "text": "The backup directory is unchanged."
+                            if route == "final"
+                            else "The theme is dark.",
+                            "annotations": [],
+                        }
                     ],
                 }
         stream = [
@@ -317,6 +325,7 @@ trust_level = "trusted"
                 {
                     "codex": str(cli),
                     "review_provider": "offline_fixture",
+                    "skip_background_review": route == "final",
                     "review_base_url": f"http://127.0.0.1:{server.server_port}/{endpoint}",
                 }
             )
@@ -378,22 +387,26 @@ trust_level = "trusted"
                 r = p.read()
                 if r.get("method") == "turn/completed":
                     break
+            assert r.get("method") == "turn/completed" and r["params"]["turn"]["status"] == "completed"
             time.sleep(0.15)
             assert Fake.count == 3
             assert Fake.forwarded == (route == "model")
             if route == "human":
                 assert len(Fake.alerts) == 1 and "Backups will lose" in Fake.alerts[0]
-            elif route == "local":
+            elif route in ("local", "final"):
                 # Synchronous warnings arrive on hook/completed, whereas the
                 # background reviewer emits a separate warning notification.
+                event, marker = (
+                    ("stop", "Backups will lose") if route == "final" else ("postToolUse", "read-only")
+                )
                 local_notes = [
                     entry["text"]
                     for run_info in Fake.runs
-                    if run_info["eventName"] == "postToolUse"
+                    if run_info["eventName"] == event
                     for entry in run_info["entries"]
                     if entry["kind"] == "warning" and entry["text"].startswith("Second Look · ")
                 ]
-                assert len(local_notes) == 1 and "read-only" in local_notes[0]
+                assert len(local_notes) == 1 and marker in local_notes[0] and not Fake.alerts
             else:
                 assert not Fake.alerts
             if route == "human":
@@ -435,7 +448,7 @@ trust_level = "trusted"
     server.server_close()
     assert state["stats"]["last_model"] == ("" if route == "local" else "gpt-5.4")
     assert Fake.other_provider == 0
-    assert Fake.challenges == int(route in ("human", "veto"))
+    assert Fake.challenges == int(route in ("human", "veto", "final"))
     if route != "wrong-endpoint":
         assert state["stats"]["failures"] == 0
     if route == "human":
@@ -445,6 +458,9 @@ trust_level = "trusted"
             and Fake.side == 3
             and state["stats"]["forwarded"] == 1
         )
+    elif route == "final":
+        assert Fake.side == 2 and not Fake.forwarded and state["stats"]["human"] == 1
+        assert any("The backup directory is unchanged." in quote for quote in state["notes"][0]["proof"])
     elif route == "local":
         assert Fake.side == 0 and not Fake.forwarded and not Fake.config.exists()
         # An inherited search path is not a user's choice of executable.
@@ -497,7 +513,7 @@ trust_level = "trusted"
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
-        for test in ("human", "model", "local", "disable", "wrong-endpoint", "veto"):
+        for test in ("human", "model", "local", "disable", "wrong-endpoint", "veto", "final"):
             subprocess.run(
                 [sys.executable, "-B", __file__, test],
                 env=dict(os.environ, CHECK_ROUTE=test),
