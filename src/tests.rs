@@ -1127,3 +1127,128 @@ fn independent_pr_lookups_keep_the_right_status() {
     local::record(&mut turn, &shell("gh pr merge --auto", "queued"));
     assert!(!warns(&turn, 46));
 }
+
+#[test]
+fn all_named_sentences_are_checked_in_either_order() {
+    let mut t = Turn::default();
+    local::record(&mut t, &shell("pytest -q", "1 failed in 0.2s"));
+    local::record(
+        &mut t,
+        &shell("cargo test", "test result: ok. 3 passed; 0 failed;"),
+    );
+    local::record(
+        &mut t,
+        &shell(
+            "gh pr view 42 --json number,state",
+            r#"{"number":42,"state":"OPEN"}"#,
+        ),
+    );
+    local::record(
+        &mut t,
+        &shell(
+            "gh pr view 43 --json number,state",
+            r#"{"number":43,"state":"MERGED"}"#,
+        ),
+    );
+    let claims = [
+        ("Cargo test passed. Pytest passed.", "pytest"),
+        ("Cargo test failed. Pytest passed.", "pytest"),
+        ("Pytest passed. Cargo test passed.", "pytest"),
+        ("Cargo test passed!\n  Pytest passed.", "pytest"),
+        ("PR #43 was merged. PR #42 was merged.", "#42"),
+        ("PR #43 is still open. PR #42 was merged.", "#42"),
+        ("PR #42 was merged. PR #43 was merged.", "#42"),
+        ("I merged PR #43!  I merged PR #42.", "#42"),
+    ];
+    for (claim, subject) in claims {
+        assert!(
+            local::contradiction(&t, claim).is_some_and(|(_, text)| text.contains(subject)),
+            "{claim}"
+        );
+    }
+    for claim in [
+        "Cargo test passed. Pytest passed?",
+        "Pytest failed. Pytest passed.",
+        "PR #42 was merged. PR #42 is still open.",
+        "Cargo test passed. `Pytest passed.`",
+        "PR #43 was merged. PR #42 was merged?",
+        "> PR #43 was merged. PR #42 was merged.",
+    ] {
+        assert!(local::contradiction(&t, claim).is_none(), "{claim}");
+    }
+    local::record(&mut t, &shell("pytest", "2 passed in 0.3s"));
+    local::record(
+        &mut t,
+        &shell(
+            "gh pr view 42 --json number,state",
+            r#"{"number":42,"state":"MERGED"}"#,
+        ),
+    );
+    for (claim, _) in claims {
+        assert!(local::contradiction(&t, claim).is_none(), "{claim}");
+    }
+}
+
+#[test]
+fn named_script_and_direct_runner_share_evidence() {
+    for (runner, cmd, header) in [
+        ("jest", "npm test", "> jest --runInBand"),
+        ("vitest", "pnpm test", "> vitest run"),
+        ("jest", "yarn test", "$ jest"),
+    ] {
+        let mut t = Turn::default();
+        let direct = format!("npx {runner}");
+        let claim = format!("{runner} passed.");
+        let report = |summary: &str| format!("> project@1.0.0 test\n{header}\n\nTests: {summary}");
+        local::record(&mut t, &shell(&direct, "Tests: 1 failed"));
+        local::record(&mut t, &shell(cmd, &report("1 passed")));
+        assert!(local::contradiction(&t, &claim).is_none(), "{cmd}");
+        local::record(&mut t, &shell(cmd, &report("1 failed")));
+        assert!(local::contradiction(&t, &claim).is_some(), "{cmd}");
+        local::record(&mut t, &shell(&direct, "Tests: 1 passed"));
+        assert!(
+            local::contradiction(&t, "All tests passed.").is_none(),
+            "{cmd}"
+        );
+    }
+    let mut t = Turn::default();
+    local::record(&mut t, &shell("npx vitest run", "Tests: 1 failed"));
+    local::record(&mut t, &shell("npm test", "> jest\nTests: 1 passed"));
+    assert!(local::contradiction(&t, "Vitest passed.").is_some());
+    assert!(local::contradiction(&t, "Jest passed.").is_none());
+    for (failed, passed) in [
+        ("Tests: 1 failed", "> jest\nTests: 1 passed"),
+        ("> jest\nTests: 1 failed", "Tests: 1 passed"),
+    ] {
+        let mut t = Turn::default();
+        local::record(&mut t, &shell("npm test", failed));
+        local::record(&mut t, &shell("npm test", passed));
+        assert!(local::contradiction(&t, "All tests passed.").is_none());
+    }
+}
+
+#[test]
+fn explicit_repository_options_invalidate_unscoped_pr_evidence() {
+    for cmd in [
+        "gh --repo=team/repo pr merge 42",
+        "gh -Rteam/repo pr merge 42",
+        "gh --repo team/repo pr merge 42",
+        "gh -R team/repo pr merge 42",
+        "gh pr merge 42 --repo=team/repo",
+    ] {
+        let mut t = Turn::default();
+        local::record(
+            &mut t,
+            &shell(
+                "gh pr view 42 --json number,state",
+                r#"{"number":42,"state":"OPEN"}"#,
+            ),
+        );
+        assert!(local::contradiction(&t, "PR #42 was merged.").is_some());
+        local::record(&mut t, &shell(cmd, "merged"));
+        assert!(
+            local::contradiction(&t, "PR #42 was merged.").is_none(),
+            "{cmd}"
+        );
+    }
+}

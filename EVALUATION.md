@@ -11,7 +11,7 @@ Replaying the second final event produced no second warning. `second-look why` r
 
 ## Live review replay
 
-On 30 December 2026 the release candidate’s reviewer used `gpt-6.3-astra` at medium effort through Codex app-server. [The 39 scenarios](tests/cases.json) and [recorded observations](tests/results.json) are included. The replay used the release prompt and decision logic before the final dependency and local multi-runner updates. The paired test above was repeated with the patched dependencies.
+On 30 December 2026 the release candidate’s reviewer used `gpt-6.3-astra` at medium effort through Codex app-server. [The 39 scenarios](tests/cases.json) and [recorded observations](tests/results.json) are included. The replay used the release prompt and decision logic before the final dependency and local multi-runner and sentence-matching updates. The paired test above was repeated with the patched dependencies.
 
 | Observed behavior | Cases | Matched the label | Median review time | Observed range |
 | --- | ---: | ---: | ---: | ---: |
@@ -34,7 +34,7 @@ There were 56 inference turns across 39 checks. The host reported 312,634 input 
 
 ## Local and integration tests
 
-The 58 Rust tests check state transitions, quote provenance, trustworthy destinations, stale replies, duplicate receipts, corrected tests, expiry and long histories. Run `cargo test --locked` or `./build.sh`. The latter builds the executable needed for the integration test.
+The 61 Rust tests check state transitions, quote provenance, trustworthy destinations, stale replies, duplicate receipts, corrected tests, expiry and long histories. Run `cargo test --locked` or `./build.sh`. The latter builds the executable needed for the integration test.
 
 ```sh
 python3 -B tests/engine_smoke.py

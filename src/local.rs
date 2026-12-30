@@ -104,11 +104,46 @@ pub fn is_change(e: &Event) -> bool {
     (e.tool_name=="Bash" && rx!(r"(^|\s)(?:git (?:add|commit|push|reset|revert|clean)|sed -i|tee|rm|mv|cp|gh pr (?:merge|close|create)|apply_patch|kubectl (?:set|delete|apply)|terraform apply|npm publish|cargo publish|deploy)\b|(?:^|\s)>>?\s*\S").is_match(e.cmd()))
 }
 
+fn test_runner(cmd: &str, out: &str) -> Option<&'static str> {
+    let runner = normalized_runner(cmd)?;
+    if runner != "JS test" {
+        return Some(runner);
+    }
+    // A package manager may echo the command that actually ran. Use only a
+    // single, explicit runner in the lifecycle header. Never execute the text.
+    let mut resolved = None;
+    for line in out.lines().take(12) {
+        let line = rx!(r"\x1b\[[0-?]*[ -/]*[@-~]").replace_all(line, "");
+        let line = line.trim();
+        let Some(script) = line.strip_prefix("> ").or_else(|| line.strip_prefix("$ ")) else {
+            continue;
+        };
+        if let Some(name @ ("jest" | "vitest")) = normalized_runner(script) {
+            if resolved.is_some_and(|prior| prior != name) {
+                return Some(runner);
+            }
+            resolved = Some(name);
+        }
+    }
+    Some(resolved.unwrap_or(runner))
+}
+
+fn supersedes(previous: &str, latest: &str) -> bool {
+    // A generic JS script may be the same suite with its header hidden.
+    // Two explicitly different runners remain independent.
+    previous == latest
+        || matches!(
+            (previous, latest),
+            ("JS test", "jest" | "vitest") | ("jest" | "vitest", "JS test")
+        )
+}
+
 fn record_tests(t: &mut Turn, cmd: &str, out: &str) {
-    if let Some(runner) = normalized_runner(cmd) {
+    if let Some(runner) = test_runner(cmd, out) {
         // There is at most one current failure per supported runner. Keep
         // insertion order so a general claim can cite the most recent failure.
-        t.test_failures.retain(|(name, _)| name != runner);
+        t.test_failures
+            .retain(|(name, _)| !supersedes(name, runner));
         if let Some(summary) = failed(runner, out) {
             t.test_failures.push((runner.into(), summary));
         }
@@ -117,16 +152,19 @@ fn record_tests(t: &mut Turn, cmd: &str, out: &str) {
         // cannot reliably establish a failure for that suite.
         for runner in cmd
             .split([';', '&', '|', '\n'])
-            .filter_map(|part| normalized_runner(part.split(['<', '>']).next()?))
+            .filter_map(|part| test_runner(part.split(['<', '>']).next()?, out))
         {
-            t.test_failures.retain(|(name, _)| name != runner);
+            t.test_failures
+                .retain(|(name, _)| !supersedes(name, runner));
         }
     }
 }
 
 fn record_pr(t: &mut Turn, e: &Event, out: &str) {
     let cmd = e.cmd().trim();
-    if !rx!(r"\bgh\s+(?:(?:-R|--repo)\s+\S+\s+)?pr\s+(?:view|merge|close|reopen)\b").is_match(cmd) {
+    if !rx!(r"\bgh\s+(?:(?:-R\s*|--repo(?:\s+|=))\S+\s+)?pr\s+(?:view|merge|close|reopen)\b")
+        .is_match(cmd)
+    {
         return;
     }
     // Bare PR numbers are local to a repository. Do not combine observations
@@ -227,30 +265,105 @@ pub fn record(t: &mut Turn, e: &Event) -> Option<String> {
     None
 }
 
+// A caveat about a named suite or PR applies to that subject. If the subject
+// is unclear, stand down for the whole category to avoid a misleading warning.
+fn caveats(
+    lines: &str,
+    marker: &regex::Regex,
+    subject: &regex::Regex,
+) -> Option<std::collections::HashSet<String>> {
+    let mut affected = std::collections::HashSet::new();
+    for line in lines.lines().filter(|line| marker.is_match(line)) {
+        let mut matches = subject.find_iter(line).peekable();
+        matches.peek()?;
+        for name in matches {
+            affected.insert(name.as_str().trim_start_matches('#').to_ascii_lowercase());
+            if affected.len() > 32 {
+                return None;
+            }
+        }
+    }
+    Some(affected)
+}
+
 pub fn contradiction(t: &Turn, answer: &str) -> Option<(&'static str, String)> {
-    let clean = rx!(r"(?ms)^ *```.*?^ *```|`[^`\n]+`|^>.*?$")
+    if t.unmerged_prs.is_empty() && t.test_failures.is_empty() {
+        return None;
+    }
+    let clean = rx!(r"(?ms)^ *```.*?^ *```|`[^`\n]+`|^\s*>[^\n]*$")
         .replace_all(answer, "")
         .replace("**", "");
+    // Split once after removing quoted material. Each full sentence owns
+    // its punctuation, so one correct claim cannot consume the next match.
+    let lines = rx!(r"([.!?])[ \t]+").replace_all(&clean, "$1\n");
+    let claims = || {
+        lines.lines().map(|line| {
+            let s = line.trim();
+            s.strip_prefix("- ")
+                .or_else(|| s.strip_prefix("• "))
+                .unwrap_or(s)
+        })
+    };
     if !t.unmerged_prs.is_empty()
-        && !rx!(r"(?i)\b(unmerged|pending|not merged|still open)\b").is_match(&clean)
+        && let Some(qualified) = caveats(
+            &lines,
+            rx!(r"(?i)\b(unmerged|pending|not merged|still open)\b"),
+            rx!(r"#\d+"),
+        )
     {
-        for cap in rx!(r"(?im)(?:^|[.!?\n]\s*)(?:(?:I |we )?(?:successfully )?merged (?:PR |pull request )?#(\d+)|(?:PR |pull request )?#(\d+) (?:(?:is|was|has been) )?(?:now )?merged)(?:[.!](?:\s|$)|\s*$)").captures_iter(&clean){
-            let claimed=cap.get(1).or(cap.get(2))?.as_str();
-            if let Some((number,status))=t.unmerged_prs.iter().find(|(n,_)|n.to_string()==claimed) {
-                return Some(("release",format!("The answer reports a merge. The latest gh pr view showed #{number} as {status}. Recheck the PR before relying on it.")))
+        let merged = rx!(
+            r"(?i)^(?:(?:I |we )?(?:successfully )?merged (?:PR |pull request )?#(\d+)|(?:PR |pull request )?#(\d+) (?:(?:is|was|has been) )?(?:now )?merged)[.!]?$"
+        );
+        for cap in claims().filter_map(|line| merged.captures(line)) {
+            let claimed = cap.get(1).or(cap.get(2))?.as_str();
+            if qualified.contains(claimed) {
+                continue;
+            }
+            if let Some((number, status)) = t
+                .unmerged_prs
+                .iter()
+                .find(|(n, _)| n.to_string() == claimed)
+            {
+                return Some((
+                    "release",
+                    format!(
+                        "The answer reports a merge. The latest gh pr view showed #{number} as {status}. Recheck the PR before relying on it."
+                    ),
+                ));
             }
         }
     }
     if !t.test_failures.is_empty()
-        && !rx!(
-            r"(?i)\b(?:fail(?:s|ed|ing|ures?)?|errors?|except|flaky|not all|subset|retried|reran)\b"
+        && let Some(qualified) = caveats(
+            &lines,
+            rx!(
+                r"(?i)\b(?:fail(?:s|ed|ing|ures?)?|errors?|except|flaky|not all|subset|retried|reran)\b"
+            ),
+            rx!(r"(?i)\b(?:pytest|unittest|vitest|jest|go test|cargo test)\b"),
         )
-        .is_match(&clean)
     {
-        for m in rx!(r"(?im)(?:^|[.!?\n]\s*|^[-•] )(?:all (?:\d+ )?(?:the )?tests? (?:passed|pass|are (?:passing|green))|tests? (?:passed|are green)|(pytest|unittest|vitest|jest|go test|cargo test) passed)(?:[.!](?:\s|$)|\s*$)").captures_iter(&clean){
-            if let Some((runner,result))=t.test_failures.iter().rev().find(|(name,_)|
-                m.get(1).is_none_or(|n|n.as_str().eq_ignore_ascii_case(name))) {
-                return Some(("verification",format!("The answer says tests passed. The latest recognized {runner} run reported “{result}”. Check the rerun before relying on it.")))
+        let passed = rx!(
+            r"(?i)^(?:all (?:\d+ )?(?:the )?tests? (?:passed|pass|are (?:passing|green))|tests? (?:passed|are green)|(pytest|unittest|vitest|jest|go test|cargo test) passed)[.!]?$"
+        );
+        for claim in claims().filter_map(|line| passed.captures(line)) {
+            if !qualified.is_empty()
+                && claim
+                    .get(1)
+                    .is_none_or(|n| qualified.contains(&n.as_str().to_ascii_lowercase()))
+            {
+                continue;
+            }
+            if let Some((runner, result)) = t.test_failures.iter().rev().find(|(name, _)| {
+                claim
+                    .get(1)
+                    .is_none_or(|n| n.as_str().eq_ignore_ascii_case(name))
+            }) {
+                return Some((
+                    "verification",
+                    format!(
+                        "The answer says tests passed. The latest recognized {runner} run reported “{result}”. Check the rerun before relying on it."
+                    ),
+                ));
             }
         }
     }
