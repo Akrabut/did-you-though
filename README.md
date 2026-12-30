@@ -1,97 +1,107 @@
-# Second Look · 0.2.0
+# Second Look for Codex
 
-Second Look checks a Codex conversation for things that could change your decision. If Codex can still fix the problem on its own, the reviewer can give it a quiet reminder. If the result would leave you with the wrong impression or commit you to an important choice, you get a short note.
+Second Look watches for the missing fact that could change your decision. It can give Codex a quiet chance to correct the work, or show you a short warning when a consequential problem remains.
 
-> **Second Look** · The release reached production, but the feature is still off for customers. The rollout is incomplete.
+> **Second Look** · Export reached production, but the feature is still off for customers. The rollout is incomplete.
 
-A rerun that passed, a tradeoff you accepted, or a limitation Codex has already explained should get no note. A new constraint in a different repository still counts when it belongs to the same conversation.
+If Codex is already verifying customer access, the reviewer should stay quiet. If it starts closing the ticket after an employee-only test, it can get a private reminder. If the final answer still claims customer verification passed, you can see the conflicting evidence.
+
+It also looks for a decision you reserved for yourself, a requirement that went missing, a comparison that double-counts people, or an option that would save a deadline.
 
 ## Install
 
-Build from source with Rust 1.91 or later using `./build.sh` before installing from a checkout. The separate release archive includes the Apple silicon Mac executable. You need a compatible Codex CLI and a signed-in provider for model review. No Python runtime, separate API key or resident service is required.
+Use a recent Codex CLI on macOS or Linux. The plugin uses a Rust executable. Python is only needed for the optional integration test.
 
-**Model review starts by default** for eligible local chats once you trust the hooks. It uses your account and sends selected conversation text to the active model provider. Final review can delay the end of a turn by several seconds. The settings below let you switch off that step or all model requests.
+**With a prebuilt package**, download the matching archive from [Releases](https://github.com/Akrabut/codex-second-look/releases/latest), extract it and open the directory that contains this README. The Apple silicon executable is ad hoc signed and has no Apple notarization. Building locally is an alternative.
 
-Keep this directory in a stable location. From the directory containing this README, run
+**From source**, use Rust 1.91 or newer. The Git checkout needs this build step.
+
+```sh
+git clone https://github.com/Akrabut/codex-second-look.git
+cd codex-second-look
+./build.sh
+```
+
+**Register the local plugin** from the extracted or built directory. Keep that directory in a stable location.
 
 ```sh
 codex plugin marketplace add "$PWD"
 codex plugin add second-look@second-look-local
 ```
 
-Open a new session. Review the [four hook entries](plugin/hooks/hooks.json) in `/hooks` in the CLI or **Settings → Hooks** in the desktop app. Check the commands and trust the entries you want to run. Both `observe` entries track the current task, `review` checks work in the background, and `finish` checks the answer. The **finish hook can also call the model**. To use only local checks, set `local_only` before trusting the hooks. Codex may ask for renewed trust after upgrades.
+Start a new session. In `/hooks` in the CLI or **Settings → Hooks** in the desktop app, inspect the [four commands](plugin/hooks/hooks.json) and trust the ones you want. All four are needed for full functionality. Submit `second-look status` as its own chat message to verify that the prompt hook is active.
 
-To check activation, submit `second-look status` as its own prompt. A working prompt hook responds locally with counters. A reviewer request count above zero after a tool-backed task shows that a review started. Check the latest outcome to tell whether it completed.
+### Turn on the independent reviewer
 
-## Choose how to respond
+**Local checks work by default.** They catch a successful patch after an explicit read-only instruction, a recognized test failure called a pass, and a claim that a specific PR merged when the latest recognized status showed it open or closed.
 
-These are exact, stand-alone chat messages. Normal answers, including numbers, go to Codex as usual.
+**Model review is opt-in.** It sends selected visible conversation text, including tool inputs and results, to a separate Codex request. It uses your account and can add several seconds at the end of a turn. Enable it only for conversations you can send to the selected destination.
+
+For a standard direct OpenAI setup, run this once in the package directory.
+
+```sh
+./plugin/second-look setup openai
+```
+
+This selects the normal OpenAI service using your Codex login. You can supply a trusted absolute CLI path as a final argument. Setup never replaces an existing config. If you use a profile, gateway or one-off URL override, read [provider routing](INSPECTION.md#provider-routing) first. The hook cannot see all the original CLI flags.
+
+The installed hooks read the configuration on subsequent events. `second-look status` reports the mode and latest outcome. After a tool-backed task, a nonzero request count shows that a model review started. A model failure leaves ordinary Codex work running.
+
+## Talk to Second Look
+
+Use these exact messages in the chat. Ordinary replies, including bare numbers, stay with Codex.
 
 | Message | Effect |
 | --- | --- |
-| `second-look why` | Show the latest active human note and the exact excerpts available for it, locally. Local rules describe the observation directly. |
-| `second-look share` | Ask the main model to recheck that note and its evidence. This sends a turn to Codex. |
-| `second-look known` | Stop repeating this model-reviewed topic while the note remains in this thread’s history. |
-| `second-look dismiss` | Close the latest note. Repeated dismissals make later interruptions less frequent. |
-| `second-look status` | Show human notes, model reminders, review requests and the latest review outcome. |
-| `second-look off` or `second-look on` | Mute or resume checks in this thread. |
+| `second-look why` | Show the latest open note and its supporting excerpts locally. |
+| `second-look share` | Ask Codex to recheck the note and evidence. This starts a model turn. |
+| `second-look known` | Mark the topic as understood. |
+| `second-look dismiss` | Close the note without a survey. Repeated dismissals slow down ordinary interruptions. |
+| `second-look off` or `second-look on` | Mute or resume checks for this conversation. |
+| `second-look status` | Show mode, counts and the latest review outcome. |
 
-A human warning is sent using `systemMessage`. A quiet reminder is advisory text via `additionalContext` at the next opportunity the host provides. It identifies the gap and the evidence to verify. It grants no permissions. The plugin never blocks work, changes the answer or takes the suggested corrective action itself. An exact local control message can end its own turn without model inference.
+A human note stays local to the hook unless you explicitly share it. The independent reviewer may see earlier notes in the same conversation. A quiet reminder goes to Codex as untrusted context to check. It cannot authorize an action. Second Look never undoes edits, blocks tools or rewrites the answer.
 
-## Decide what matters
+### Make it useful to you
 
-Optionally write a few priorities in `$CODEX_HOME/second-look/focus.md`. The default Codex home is `~/.codex`. A useful starting point is
+Optionally put a few priorities in `$CODEX_HOME/second-look/focus.md`. The usual home is `~/.codex`. For example,
 
-> Tell me when I am about to promise someone a capability they cannot actually use. Distinguish code shipped, rollout enabled and customer acceptance. Flag irreversible choices, ownership changes and quiet cuts to the requested scope. Let Codex handle a missing check privately when it still has time to do it.
+> Flag anything that would change what I can promise a customer. Distinguish deployment, rollout and acceptance. Let Codex quietly handle missing checks while there’s still time to do them.
 
-This text guides every review in the profile. Keep it free of confidential details. The file must be owned by the current user, at most 8 KiB, a regular file and protected from group or public writes. No project registration is necessary.
+This text applies across the profile. Keep it free of private details. It must be a regular file you own, at most 8 KiB, with no group or public write access.
 
-## Settings
+### How often will it speak?
 
-`$CODEX_HOME/second-look/config.json` is optional. Here are the defaults for a new installation.
+- A routine turn gets at most one model-generated human warning. A distinct urgent issue or a local contradiction can bring the total to two. Ordinary warnings have a two-minute cooldown, extended to ten minutes after repeated dismissals.
+- A human warning from the model needs two or three exact, distinct source excerpts and a second pass that tries to disprove it. The reviewer should suppress resolved problems, accepted tradeoffs and limitations already explained.
+- Codex can receive up to two quiet reminders in a turn, at least four tool calls apart. The host chooses when to deliver them.
+- Background checks run after meaningful changes, high-impact signals or sustained activity. A synchronous final review can catch a misleading conclusion. To avoid that wait, add `"skip_final_review": true` to your existing [settings](INSPECTION.md#settings).
 
-```json
-{
-  "local_only": false,
-  "skip_final_review": false,
-  "skip_background_review": false
-}
-```
+## Data and limitations
 
-- Set `skip_final_review` to `true` for faster turn completion. You keep local contradictions and background model feedback. Some misleading conclusions can only be recognized once the final answer exists.
-- Set `local_only` to `true` to disable every review model call. Setting the `SECOND_LOOK_LOCAL_ONLY` environment variable on the **host** also forces this mode. Unset the variable to restore model review.
-- Set `skip_background_review` to `true` if you want only final model review. Quiet reminders need the background hook.
-- An optional `codex` property can specify the absolute path of a trusted Codex executable. The default tries the app-provided CLI, the installed Mac app and then an eligible CLI on PATH. This setting selects the executable. The active conversation selects the model and provider.
+The plugin uses a bounded selection from the local thread, including earlier requirements across working directories. It skips hidden reasoning, developer messages and raw unpublished hook payloads. Filtering common secrets is best effort. Do not enable model review where sending that material would be inappropriate.
 
-An invalid or unsafe config, or a 0.1 `review.json` without a new config, keeps model review off. Create a valid new `config.json` to opt in after upgrading. The 0.1 Python state is ignored.
+Local state under `$CODEX_HOME/second-look/` includes counters, hashes, and up to 16 notes with evidence per thread. Expired notes are pruned on later activity after seven days. A mute survives expiry. Incomplete logs, changed tool formats, timeouts and incorrect model judgments can cause misses or false alerts. Silence is no guarantee of correctness.
 
-## Coverage and limits
-
-- A fresh model review is eligible on a change, a high-impact signal or sustained tool activity. An ordinary tool-free exchange usually skips review. A tool-backed answer, a consequential recommendation or a release claim can trigger a synchronous check at `Stop`. A short answer can still be wrong.
-- A model-proposed interruption must be supported by two or three matching excerpts. The reviewer then tries to disprove the proposal against fresh evidence. A local rule can directly flag a successful patch after an explicit read-only request, a recognized test failure called a pass, or a PR called merged despite an earlier open or closed status.
-- The usual limit is one human warning per turn, with two minutes between routine warnings. A distinct urgent finding or local contradiction can make it two. Repeated dismissals increase the interval to ten minutes. Topic matching suppresses repeats for an hour. At most two quiet reminders per turn, spaced at least four tool calls apart, are allowed.
-- Reviews read selected visible text from the local Codex session log. An early goal, recent instructions, earlier constraints and recent tool and assistant evidence have priority. Long or unusual records can be clipped or missed. Hidden reasoning and developer messages are excluded. Filtering common credential patterns cannot catch every secret.
-- The reviewer uses an ephemeral, read-only Codex thread with the active model and provider at medium effort. It verifies the returned identity. A missing or incompatible model, provider, session file or host can leave only the local checks. Remote tool targets and subagent hook events are skipped. The provider still processes review requests under its ordinary terms.
-- Per-thread files in `$CODEX_HOME/second-look/` contain activity counters, compact local observations and up to 16 notes with short evidence excerpts. They can contain sensitive text. Old notes and inactive files are pruned after seven days on subsequent activity. There is no automatic cross-thread sharing.
-- A pending review may finish too late to guide an active turn. Stale results are discarded. A quiet outcome does not certify correctness. See [what was tested](EVALUATION.md) and the [design and reference inspection](INSPECTION.md).
-
-## Inspect, build or remove
-
-From this directory, inspect detailed counters for a thread with `./plugin/second-look status THREAD_ID`. The executable can read `CODEX_THREAD_ID` when that environment variable is available. `launches` counts review turns including challenges. `cached_tokens` comes from the reviewer’s own usage reports.
+## Remove or update
 
 ```sh
-# Rebuild the executable for this host using Rust 1.91 or later.
-./build.sh
-
-# Optional integration test using Python 3.9+ and a local Codex CLI.
-# Uses disposable homes and a loopback model fixture.
-python3 -B tests/engine_smoke.py
-
-# Remove the installed copy and marketplace from this profile.
 codex plugin remove second-look@second-look-local
 codex plugin marketplace remove second-look-local
 ```
 
-The build script tests the code and updates the binary in this directory. It does not update an installed copy. The hooks use Unix process and file APIs. Only the Apple silicon build was tested. The shipped executable has a local ad hoc signature. Rebuild from source if you prefer. Uninstalling leaves the local settings and note files in place.
+Uninstalling leaves your local settings and notes in place. To update, remove the installed copy, build or extract the new version, register it and review hook trust again. Version 0.3 requires an explicit review destination even if you used an earlier version.
 
-The [review prompt](src/judge.md), [delivery rules](src/policy.rs), [hook scheduler](src/main.rs) and [model transport](src/model.rs) are the best starting points for changes. [Third-party notices](THIRD_PARTY_NOTICES.txt) cover the Rust dependencies.
+## Development
+
+```sh
+cargo test --locked
+./build.sh
+python3 -B tests/engine_smoke.py
+```
+
+The integration test uses temporary homes, real Codex engines, and a loopback model fixture. Set `TEST_CLI` to the CLI path you want to check.
+
+[Evidence and measurements](EVALUATION.md) · [Design and configuration](INSPECTION.md) · [Review instructions](src/judge.md) · [MIT license](LICENSE) · [Dependency notices](THIRD_PARTY_NOTICES.txt)
+
+Independent project inspired by [Claude Code’s You should know](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions) and [iliaal’s Codex port](https://github.com/iliaal/codex-you-should-know).

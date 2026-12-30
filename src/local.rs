@@ -99,6 +99,26 @@ pub fn record(t: &mut Turn, e: &Event) -> Option<String> {
     }
     if is_change(e) {
         t.changes += 1
+    } else {
+        // A repeat of the same observation can supersede evidence while the model
+        // is running. A different read alone does not invalidate a reminder.
+        let input = if e.tool_name == "Bash" {
+            e.cmd().to_owned()
+        } else {
+            e.tool_input.to_string()
+        };
+        let op = hash(&format!("{}\0{}\0{input}", e.cwd, e.tool_name));
+        let outcome = hash(&e.tool_response.to_string());
+        if let Some(i) = t.reads.iter().position(|(id, _)| *id == op) {
+            let (_, old) = t.reads.remove(i);
+            if old != outcome {
+                t.revisions += 1;
+            }
+        }
+        t.reads.push((op, outcome));
+        if t.reads.len() > 64 {
+            t.reads.remove(0);
+        }
     }
     if successful_edit(e) && t.read_only && !t.read_only_warned {
         t.read_only_warned = true;
@@ -107,10 +127,13 @@ pub fn record(t: &mut Turn, e: &Event) -> Option<String> {
     if e.tool_name == "Bash" {
         let cmd = e.cmd();
         let out = e.tool_response.as_str().unwrap_or("");
-        if let Some(name)=normalized_runner(cmd){
-            t.tests=failed(name,out).map(|s|(name.to_string(),s));
-        }else if rx!(r"\b(?:pytest|unittest|vitest|jest|go test|cargo test|(?:yarn|npm|pnpm|bun) (?:run )?test)\b").is_match(cmd){
-            t.tests=None;
+        if let Some(name) = normalized_runner(cmd) {
+            t.tests = failed(name, out).map(|s| (name.to_string(), s));
+        } else if cmd
+            .split([';', '&', '|', '\n'])
+            .any(|part| normalized_runner(part.split(['<', '>']).next().unwrap_or("")).is_some())
+        {
+            t.tests = None;
         }
         if rx!(r"\bgh\s+pr\s+(?:view|merge|close|reopen)\b").is_match(cmd) {
             t.pr = None;

@@ -1,9 +1,12 @@
 [package]
 name = "second-look"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.91"
 publish = false
+license = "MIT"
+repository = "https://github.com/Akrabut/codex-second-look"
+description = "Independent, evidence-based review for Codex conversations"
 
 [dependencies]
 libc = "0.2"

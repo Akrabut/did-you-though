@@ -33,7 +33,8 @@ pub fn cut(text: &str, n: usize) -> String {
 }
 
 pub fn sensitive(text: &str) -> bool {
-    rx!(r"(?i)(?:-----BEGIN [^\n]{0,30}PRIVATE KEY|[A-Z0-9_-]*(?:PASSWORD|API[_-]?KEY|ACCESS[_-]?TOKEN|AUTH_TOKEN|PRIVATE_KEY|SECRET|SESSION_COOKIE)[A-Z0-9_-]*\s*[:=]\s*[^\s]{4,}|(?:authorization|cookie)\s*:\s*\S+|(?:gh[pousr]_|github_pat_|sk-|AKIA)[A-Za-z0-9_-]{12,}|bearer\s+[\w./+=-]{7,}|eyJ[\w-]{8,}\.[\w-]{8,}\.|://\S+:\S+@)").is_match(text)
+    // Cover both assignments and quoted keys, including JSON encoded in a tool argument.
+    rx!(r#"(?i)(?:-----BEGIN [^\n]{0,30}PRIVATE KEY|[A-Z0-9_-]*(?:PASSWORD|API[_-]?KEY|(?:ACCESS|REFRESH|AUTH)[_-]?TOKEN|PRIVATE_KEY|SECRET|SESSION_COOKIE)(?:[A-Z0-9_-]*|\\*["'])\s*[:=]\s*\S{4,}|(?:authorization|cookie)(?:\\*["'])?\s*:\s*\S+|(?:gh[pousr]_|github_pat_|sk-|AKIA)[A-Za-z0-9_-]{12,}|bearer\s+[\w./+=-]{7,}|eyJ[\w-]{8,}\.[\w-]{8,}\.|://\S+:\S+@)"#).is_match(text)
 }
 
 pub fn clean(raw: &str) -> Option<String> {
@@ -156,17 +157,33 @@ fn raw_blocks(path: &Path, home: &Path, e: &Event) -> io::Result<Source> {
                     (Some("message"), Some("user")) => ('U', visible(&p["content"])),
                     (Some("message"), Some("assistant")) => ('A', visible(&p["content"])),
                     (Some("function_call_output" | "custom_tool_call_output"), _) => {
-                        if !e.tool_use_id.is_empty() && p["call_id"] == e.tool_use_id {
+                        // Nested tools such as a patch inside a shell call can be
+                        // represented by the parent result in the model transcript.
+                        if p["call_id"].as_str().is_some_and(|id| {
+                            !id.is_empty()
+                                && (id == e.tool_use_id
+                                    || Some(id) == e.parent_tool_use_id.as_deref())
+                        }) {
                             recorded = true;
                         }
                         ('R', visible(&p["output"]))
                     }
                     (Some("function_call" | "custom_tool_call"), _) => {
                         let name = p["name"].as_str().unwrap_or("");
-                        let arg = p
-                            .get("input")
-                            .or_else(|| p.get("arguments"))
-                            .and_then(visible);
+                        let arg = if matches!(name, "exec_command" | "shell_command") {
+                            // Unwrap the recorded shell input so that a nested
+                            // patch can be cited verbatim, including quotes.
+                            p["arguments"]
+                                .as_str()
+                                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                                .and_then(|v| {
+                                    v.get("cmd").or_else(|| v.get("command")).and_then(visible)
+                                })
+                        } else {
+                            p.get("input")
+                                .or_else(|| p.get("arguments"))
+                                .and_then(visible)
+                        };
                         ('C', arg.map(|x| format!("{name} {x}")))
                     }
                     _ => continue,
@@ -198,26 +215,29 @@ impl Packet {
             .transcript_path
             .as_ref()
             .ok_or(io::Error::other("unavailable"))?;
+        let mut source = raw_blocks(path, home, e)?;
+        if e.hook_event_name == "PostToolUse" && !source.recorded {
+            // Hooks can start before Codex records the model-visible tool result.
+            // Never substitute raw hook payloads, which can include private metadata.
+            for ms in [45, 135, 320] {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                source = raw_blocks(path, home, e)?;
+                if source.recorded {
+                    break;
+                }
+            }
+            if !source.recorded {
+                return Err(io::Error::other("no recorded tool result"));
+            }
+        }
         let Source {
             mut rows,
-            recorded,
             model,
             provider,
-        } = raw_blocks(path, home, e)?;
-        // A recent hook may precede the flush of its rollout event.
-        if e.hook_event_name == "PostToolUse" && !recorded {
-            if let Some(command) = clean(e.cmd()) {
-                rows.push(('C', cut(&format!("{} {command}", e.tool_name), 6500)));
-            }
-            let out = if e.tool_response.is_object() {
-                clean(&e.tool_response.to_string())
-            } else {
-                visible(&e.tool_response)
-            };
-            if let Some(result) = out {
-                rows.push(('R', cut(&result, 6000)))
-            }
-        } else if let Some(answer) = e.last_assistant_message.as_deref().and_then(clean)
+            ..
+        } = source;
+        if e.hook_event_name == "Stop"
+            && let Some(answer) = e.last_assistant_message.as_deref().and_then(clean)
             && rows.last() != Some(&('A', answer.clone()))
         {
             rows.push(('A', cut(&answer, 8000)))
@@ -275,15 +295,8 @@ impl Packet {
                 p.latest = hash(&text)
             }
             let id = format!("{role}{}", index + 1);
-            if !p
-                .blocks
-                .iter()
-                .rev()
-                .take(3)
-                .any(|b| b.id.starts_with(role) && b.text == text)
-            {
-                p.blocks.push(Block { id, text });
-            }
+            // Identical text can be a new observation after an intervening reversal.
+            p.blocks.push(Block { id, text });
         }
         if p.blocks.len() > 180 {
             let boundary = p.blocks.len() - 150;

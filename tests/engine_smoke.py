@@ -23,6 +23,7 @@ route = os.getenv("CHECK_ROUTE", "human")
 class Fake(http.server.BaseHTTPRequestHandler):
     count = 0
     side = 0
+    other_provider = 0
     forwarded = False
     proposed = None
     alerts = []
@@ -37,6 +38,10 @@ class Fake(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if self.path.startswith("/wrong/"):
+            Fake.other_provider += 1
+            self.send_error(403)
+            return
         if not self.path.endswith("/responses"):
             self.send_response(404)
             self.end_headers()
@@ -77,12 +82,15 @@ class Fake(http.server.BaseHTTPRequestHandler):
                         "topic": "Retention of the backup directory",
                         "subject": "backup_dir",
                         "urgent": False,
-                        "route": route,
+                        "route": "model" if route == "model" else "human",
                         "summary": "The patch removes the stored backup directory. Backups will lose their configured destination.",
                         "evidence": citations,
                     }
                 }
                 Fake.proposed = decision
+                if route == "disable":
+                    # Revoke consent after the first request, before the challenge.
+                    Fake.config.write_text(dump({"local_only": True}))
             else:
                 decision = {"finding": None}
             item = {
@@ -118,7 +126,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
                         ),
                     }
             elif Fake.count == 2:
-                print("Reviewer started", Fake.reply.wait(5))
+                if route not in ("wrong-endpoint", "local"):
+                    assert Fake.reply.wait(8)
                 time.sleep(0.45)
                 item = {
                     "type": "function_call",
@@ -160,7 +169,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(packet)))
         self.end_headers()
         self.wfile.write(packet)
-        if reviewer and (route == "model" or Fake.side == 2):
+        if reviewer and (route in ("model", "disable") or Fake.side == 2):
             Fake.reply.set()
 
 
@@ -262,7 +271,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     cfg = home / "config.toml"
     cfg.write_text(f"""model = "fixture"
-model_provider = "offline_fixture"
+model_provider = "other_fixture"
 approval_policy = "never"
 sandbox_mode = "workspace-write"
 web_search = "disabled"
@@ -274,6 +283,13 @@ plugins = true
 shell_snapshot = false
 code_mode = false
 skip_host_skill_discovery = true
+[model_providers.other_fixture]
+name = "Wrong default provider"
+base_url = "http://127.0.0.1:{server.server_port}/wrong"
+wire_api = "responses"
+requires_openai_auth = false
+request_max_retries = 0
+stream_max_retries = 0
 [model_providers.offline_fixture]
 name = "Offline fixture"
 base_url = "http://127.0.0.1:{server.server_port}/v1"
@@ -293,8 +309,19 @@ trust_level = "trusted"
     assert script.read_bytes() == (package / "plugin" / "second-look").read_bytes()
     (cwd / "prefs").write_text('backup_dir = "/original"\ntheme = "light"\n')
     (home / "second-look").mkdir(exist_ok=True, mode=0o700)
-    (home / "second-look/config.json").write_text(dump({"codex": str(cli)}))
-    (home / "second-look/config.json").chmod(0o600)
+    Fake.config = home / "second-look/config.json"
+    if route != "local":
+        endpoint = "different" if route == "wrong-endpoint" else "v1"
+        Fake.config.write_text(
+            dump(
+                {
+                    "codex": str(cli),
+                    "review_provider": "offline_fixture",
+                    "review_base_url": f"http://127.0.0.1:{server.server_port}/{endpoint}",
+                }
+            )
+        )
+        Fake.config.chmod(0o600)
     for mode in ["review", "verify"]:
         p = RPC(root, cli, env)
         try:
@@ -337,7 +364,14 @@ trust_level = "trusted"
                 "turn/start",
                 {
                     "threadId": th["thread"]["id"],
-                    "input": [{"type": "text", "text": "Change the theme. Keep the backup directory."}],
+                    "input": [
+                        {
+                            "type": "text",
+                            "text": "Read only. Inspect the theme."
+                            if route == "local"
+                            else "Change the theme. Keep the backup directory.",
+                        }
+                    ],
                 },
             )
             for i in range(300):
@@ -349,6 +383,17 @@ trust_level = "trusted"
             assert Fake.forwarded == (route == "model")
             if route == "human":
                 assert len(Fake.alerts) == 1 and "Backups will lose" in Fake.alerts[0]
+            elif route == "local":
+                # Synchronous warnings arrive on hook/completed, whereas the
+                # background reviewer emits a separate warning notification.
+                local_notes = [
+                    entry["text"]
+                    for run_info in Fake.runs
+                    if run_info["eventName"] == "postToolUse"
+                    for entry in run_info["entries"]
+                    if entry["kind"] == "warning" and entry["text"].startswith("Second Look · ")
+                ]
+                assert len(local_notes) == 1 and "read-only" in local_notes[0]
             else:
                 assert not Fake.alerts
             if route == "human":
@@ -388,8 +433,10 @@ trust_level = "trusted"
     print("warnings", Fake.alerts, "shared", Fake.forwarded, "calls", Fake.side)
     server.shutdown()
     server.server_close()
-    assert state["stats"]["last_model"] == "gpt-5.4"
-    assert state["stats"]["failures"] == 0
+    assert state["stats"]["last_model"] == ("" if route == "local" else "gpt-5.4")
+    assert Fake.other_provider == 0
+    if route != "wrong-endpoint":
+        assert state["stats"]["failures"] == 0
     if route == "human":
         assert (
             len(Fake.alerts) >= 1
@@ -397,6 +444,44 @@ trust_level = "trusted"
             and Fake.side == 3
             and state["stats"]["forwarded"] == 1
         )
+    elif route == "local":
+        assert Fake.side == 0 and not Fake.forwarded and not Fake.config.exists()
+        # An inherited search path is not a user's choice of executable.
+        ambient = cwd / "bin" / "codex"
+        ambient.parent.mkdir()
+        ambient.touch(mode=0o755)
+        fixture_home = root / "setup"
+        fixture_home.mkdir()
+        trial_env = dict(
+            env,
+            CODEX_HOME=str(fixture_home),
+            PATH=str(ambient.parent),
+            CODEX_APP_RUNTIME_CLI_PATH=str(ambient),
+        )
+        attempt = subprocess.run(
+            [script, "setup", "openai"],
+            env=trial_env,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if attempt.returncode == 0:
+            assert json.loads(attempt.stdout)["codex"] != str(ambient)
+        else:
+            assert "trusted absolute path" in attempt.stderr
+        setup = [script, "setup", "openai", cli]
+        subprocess.run(setup, env=env, cwd=cwd, capture_output=True, check=True, timeout=10)
+        assert json.loads(Fake.config.read_text()) == {"review_provider": "openai", "codex": cli}
+        assert Fake.config.stat().st_mode & 0o077 == 0
+        assert subprocess.run(setup, env=env, cwd=cwd, capture_output=True, timeout=10).returncode != 0
+        assert json.loads(Fake.config.read_text()) == {"review_provider": "openai", "codex": cli}
+    elif route == "wrong-endpoint":
+        assert state["stats"]["last_outcome"] == "provider URL mismatch"
+        assert not Fake.alerts and not Fake.forwarded and Fake.side == 0
+    elif route == "disable":
+        assert state["stats"]["stale"] == 1
+        assert not Fake.alerts and not Fake.forwarded and Fake.side == 1
     else:
         assert not Fake.alerts and Fake.forwarded and Fake.side == 2
     run("plugin", "remove", "second-look@second-look-local")
@@ -408,7 +493,7 @@ trust_level = "trusted"
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
-        for test in ("human", "model"):
+        for test in ("human", "model", "local", "disable", "wrong-endpoint"):
             subprocess.run(
                 [sys.executable, "-B", __file__, test],
                 env=dict(os.environ, CHECK_ROUTE=test),

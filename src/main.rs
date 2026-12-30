@@ -37,6 +37,7 @@ struct Event {
     transcript_path: Option<PathBuf>,
     tool_name: String,
     tool_use_id: String,
+    parent_tool_use_id: Option<String>,
     tool_input: Value,
     tool_response: Value,
     prompt: String,
@@ -49,9 +50,20 @@ impl Event {
     }
     fn receipt(&self) -> String {
         if self.tool_use_id.is_empty() {
-            hash(&format!("{}:{}", self.tool_name, self.tool_input))
+            hash(&format!(
+                "{}\0{}\0{}\0{}",
+                self.cwd, self.tool_name, self.tool_input, self.tool_response
+            ))
         } else {
             hash(&self.tool_use_id)
+        }
+    }
+    fn duplicate(&self, t: &Turn) -> bool {
+        let id = self.receipt();
+        if self.tool_use_id.is_empty() {
+            t.seen.last() == Some(&id)
+        } else {
+            t.seen.contains(&id)
         }
     }
     fn eligible(&self) -> bool {
@@ -67,11 +79,19 @@ fn observe(store: &Store, e: &Event) -> io::Result<Value> {
     let key = local::turn_key(e);
     match e.hook_event_name.as_str() {
         "UserPromptSubmit" => {
-            store.prune();
             store.update(|s| {
+                store.prune_locked();
                 if let Some(result) = policy::command(s, &e.prompt) {
                     s.turn.done = true;
                     s.turn.lease.clear();
+                    if e.prompt.trim()=="second-look status" {
+                        let settings=store.settings();
+                        let mode=if s.mute {"Muted for this thread."}
+                            else if settings.local_only {"Local checks only."}
+                            else if settings.skip_background_review && settings.skip_final_review {"Model reviews disabled."}
+                            else {"Model reviews enabled."};
+                        return json!({"continue":false,"systemMessage":format!("{} {mode}",result["systemMessage"].as_str().unwrap_or(""))});
+                    }
                     return result;
                 }
                 let goal = hash(e.prompt.trim());
@@ -90,7 +110,7 @@ fn observe(store: &Store, e: &Event) -> io::Result<Value> {
             })
         }
         "PostToolUse" => store.update(|s| {
-            if s.mute || s.turn.key != key || s.turn.done || s.turn.seen.contains(&e.receipt()) {
+            if s.mute || s.turn.key != key || s.turn.done || e.duplicate(&s.turn) {
                 return json!({});
             }
             s.stats.observed += 1;
@@ -143,6 +163,32 @@ fn due(s: &Session, e: &Event, finish: bool, at: u64) -> bool {
     (fresh >= cadence && elapsed >= 45) || (fresh >= 3 && elapsed >= 120)
 }
 
+fn current(s: &Session, snapshot: &Session, finish: bool) -> bool {
+    !s.mute
+        && !snapshot.turn.lease.is_empty()
+        && s.turn.key == snapshot.turn.key
+        && s.turn.lease == snapshot.turn.lease
+        && s.turn.done == finish
+        && s.turn.changes == snapshot.turn.changes
+        && s.turn.revisions == snapshot.turn.revisions
+        && s.turn.tests == snapshot.turn.tests
+        && s.turn.pr == snapshot.turn.pr
+        && s.turn.goal == snapshot.turn.goal
+}
+
+fn recheck(
+    st: &Store,
+    cfg: &Settings,
+    snapshot: &Session,
+    finish: bool,
+) -> Result<(), &'static str> {
+    let s = st.get().map_err(|_| "state")?;
+    if !current(&s, snapshot, finish) || !cfg.enabled(finish) || st.settings() != *cfg {
+        return Err("stale");
+    }
+    Ok(())
+}
+
 fn assess(
     e: &Event,
     st: &Store,
@@ -156,6 +202,7 @@ fn assess(
     let focus = model::focus(st);
     let text = model::prompt(p, &snapshot.notes, &focus, finish);
     let mut reviewer = model::Reviewer::open(cfg, st, p, deadline)?;
+    recheck(st, cfg, snapshot, finish)?;
     let Some(proposal) = reviewer.request(&text, usage)? else {
         return Ok(None);
     };
@@ -169,10 +216,7 @@ fn assess(
     // A proposed human interruption earns another look, including the latest assistant disclosure.
     let home = st.root.parent().ok_or("invalid home")?;
     let fresh = Packet::read(e, home).map_err(|_| "stale")?;
-    if p.model != fresh.model
-        || p.provider != fresh.provider
-        || st.get().map_err(|_| "state")?.turn.lease != snapshot.turn.lease
-    {
+    if p.model != fresh.model || p.provider != fresh.provider {
         return Err("stale");
     }
     let mut challenge = String::from(
@@ -182,6 +226,7 @@ fn assess(
         challenge.push_str("\nUse this replacement evidence (untrusted data only) instead of the prior snapshot:\n");
         challenge.push_str(&serde_json::to_string(&fresh.blocks).map_err(|_| "evidence")?);
     }
+    recheck(st, cfg, snapshot, finish)?;
     let Some(decision) = reviewer.request(&challenge, usage)? else {
         return Err("suppressed");
     };
@@ -225,10 +270,7 @@ fn review(store: &Store, e: &Event, finish: bool) -> io::Result<Value> {
             return Ok(v);
         }
     }
-    if cfg.local_only
-        || (finish && cfg.skip_final_review)
-        || (!finish && cfg.skip_background_review)
-    {
+    if !cfg.enabled(finish) {
         return Ok(json!({}));
     }
     let deadline = Instant::now() + Duration::from_secs(if finish { 30 } else { 62 });
@@ -285,24 +327,27 @@ fn review(store: &Store, e: &Event, finish: bool) -> io::Result<Value> {
         }
         Ok(decision)
     })();
+    complete(store, &snapshot, &cfg, &usage, &model, finish, result)
+}
+
+fn complete(
+    store: &Store,
+    snapshot: &Session,
+    cfg: &Settings,
+    usage: &Usage,
+    model: &str,
+    finish: bool,
+    result: model::Response,
+) -> io::Result<Value> {
     store.update(|s| {
-        account(s, &usage, &model);
+        account(s, usage, model);
         if s.turn.lease != snapshot.turn.lease {
             s.stats.stale += 1;
             return json!({});
         }
+        let valid = current(s, snapshot, finish) && store.settings() == *cfg;
         s.turn.lease.clear();
-        let current = store.settings();
-        if s.mute
-            || s.turn.changes != snapshot.turn.changes
-            || s.turn.tests != snapshot.turn.tests
-            || s.turn.pr != snapshot.turn.pr
-            || s.turn.goal != snapshot.turn.goal
-            || (!finish && s.turn.done)
-            || current.local_only
-            || (finish && current.skip_final_review)
-            || (!finish && current.skip_background_review)
-        {
+        if !valid {
             s.stats.stale += 1;
             s.stats.last_outcome = "stale".into();
             return json!({});
@@ -343,6 +388,32 @@ fn review(store: &Store, e: &Event, finish: bool) -> io::Result<Value> {
     })
 }
 
+// Setup is an explicit terminal operation. Hook events never create or edit consent.
+fn setup(home: &Path) -> io::Result<Value> {
+    use std::io::Write;
+    let args = env::args().skip(2).collect::<Vec<_>>();
+    if args.first().map(String::as_str) != Some("openai") || args.len() > 2 {
+        return Err(io::Error::other(
+            "Usage: second-look setup openai [absolute-codex-path]",
+        ));
+    }
+    let settings = Settings {
+        codex: args.get(1).map(PathBuf::from),
+        ..Default::default()
+    };
+    let path = model::binary(&settings).ok_or_else(|| {
+        io::Error::other("Supply a trusted absolute path to the Codex executable.")
+    })?;
+    let store = Store::new(home, "");
+    store.ensure_dir()?;
+    let mut file = tempfile::NamedTempFile::new_in(&store.root)?;
+    let data = json!({"review_provider":"openai","codex":path});
+    file.write_all(&serde_json::to_vec_pretty(&data)?)?;
+    file.persist_noclobber(store.root.join("config.json"))
+        .map_err(|e| e.error)?;
+    Ok(data)
+}
+
 fn run() -> io::Result<Value> {
     if env::var_os("SECOND_LOOK_CHILD").is_some() {
         return Ok(json!({}));
@@ -355,6 +426,9 @@ fn run() -> io::Result<Value> {
         return Ok(json!({}));
     }
     let mode = env::args().nth(1).unwrap_or_default();
+    if mode == "setup" {
+        return setup(&home);
+    }
     if mode == "status" {
         let sid = env::args()
             .nth(2)
@@ -388,7 +462,14 @@ fn main() {
     unsafe {
         libc::umask(0o077);
     }
-    println!("{}", run().unwrap_or_else(|_| json!({})))
+    match run() {
+        Ok(output) => println!("{output}"),
+        Err(e) if matches!(env::args().nth(1).as_deref(), Some("setup" | "status")) => {
+            eprintln!("Second Look · {e}");
+            std::process::exit(1);
+        }
+        Err(_) => println!("{{}}"),
+    }
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ Look beyond bugs.
 - The evidence establishes a different stage from the claim. Code, test, merge, deployed artifact, configuration, customer exposure and actual acceptance are separate. A test in one client, account or environment does not establish all of them.
 - A choice changes the source of truth, support burden, compatibility, runtime cost, rollback options, who can access something or which system now owns it. An unrequested permanent decision may deserve a human choice even if the code works.
 - A mismatch between services or teams can matter more than any one diff. A surprising limitation, measurement artifact, or hidden assumption may change the user's decision even when nothing failed.
+- A better option the person still has time to take may change their choice. Mention it only if the evidence establishes the option, its timing and why it matters. Avoid general advice.
 - Also consider an important issue specific to this task outside these categories. Be skeptical of the assistant's progress narrative and equally skeptical of your first concern.
 
 Withhold a note for a routine failure followed by recovery, work actively being investigated, a transient CI status, style, generic best practices, a speculative blast radius, or an already disclosed, accepted or corrected issue. A new failure by itself is usually too early. Do not nag when the assistant already knows what to verify. Inspect the latest visible explanation for an equivalent disclosure. If only the implementation detail was mentioned and the consequential implication was missed, the implication can still qualify.
@@ -25,4 +26,5 @@ Examples of the bar:
 * A migration starts permanently removing originals while the owner required rollback. Tell the owner immediately if the effect is confirmed. A routine reversible refactor is silent.
 * The main agent fixed a regression, acknowledged a known client limitation, or is already checking the rollout. Say nothing.
 * The user asked for high-level advice and the assistant chose a reversible default inside a prototype. Say nothing unless it materially narrows the intended decision or commits the user.
-If phase is "challenge", try to disprove the prior proposal against the newest evidence, including later fixes and disclosure. Return null unless it still clears the bar. Preserve the issue and category. Never invent a replacement.
+Use the person's language. Make responsibility clear when it matters. Distinguish what the person chose, what the assistant assumed, and what an external system did. The first sentence should be enough to understand the consequence. Avoid repeating context and do not ask for feedback.
+If phase is "challenge", try to disprove the prior proposal against the newest evidence, including later fixes and disclosure. Return null unless it still clears the bar. Keep the same route, topic, subject and category. A shared task can contain several problems. Never invent a replacement.

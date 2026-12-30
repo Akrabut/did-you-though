@@ -68,6 +68,8 @@ pub struct Turn {
     pub pr: Option<(u64, String)>,
     pub steps: usize,
     pub changes: usize,
+    pub reads: Vec<(String, String)>,
+    pub revisions: usize,
     pub last_check: usize,
     pub last_change: usize,
     pub checked_at: u64,
@@ -92,13 +94,27 @@ pub struct Session {
     pub touched: u64,
 }
 
-#[derive(Default, Deserialize, Clone)]
+#[derive(Default, Deserialize, Clone, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub local_only: bool,
     pub codex: Option<PathBuf>,
+    pub review_provider: Option<String>,
+    pub review_base_url: Option<String>,
     pub skip_final_review: bool,
     pub skip_background_review: bool,
+}
+
+impl Settings {
+    pub fn enabled(&self, finish: bool) -> bool {
+        !self.local_only
+            && self.review_provider.is_some()
+            && !(if finish {
+                self.skip_final_review
+            } else {
+                self.skip_background_review
+            })
+    }
 }
 
 #[derive(Clone)]
@@ -135,7 +151,7 @@ impl Store {
             local_only: true,
             ..Default::default()
         });
-        if (self.root.join("review.json").exists() && !path.exists())
+        if cfg.review_provider.as_deref().is_none_or(str::is_empty)
             || std::env::var_os("SECOND_LOOK_LOCAL_ONLY").is_some()
         {
             cfg.local_only = true;
@@ -148,7 +164,7 @@ impl Store {
     pub fn get(&self) -> io::Result<Session> {
         private_file(&self.path())
     }
-    pub fn update<T>(&self, f: impl FnOnce(&mut Session) -> T) -> io::Result<T> {
+    pub fn ensure_dir(&self) -> io::Result<()> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -157,6 +173,10 @@ impl Store {
         if !m.is_dir() || m.mode() & 0o022 != 0 || m.uid() != unsafe { libc::geteuid() } {
             return Err(io::Error::other("Untrusted state directory"));
         }
+        Ok(())
+    }
+    pub fn update<T>(&self, f: impl FnOnce(&mut Session) -> T) -> io::Result<T> {
+        self.ensure_dir()?;
         let lock = OpenOptions::new()
             .create(true)
             .write(true)
@@ -176,17 +196,17 @@ impl Store {
         let result = f(&mut s);
         s.touched = now();
         s.notes.truncate(16);
-        let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
-        file.write_all(&serde_json::to_vec(&s)?)?;
-        file.persist(self.path()).map_err(|e| e.error)?;
+        self.save(&self.path(), &serde_json::to_vec(&s)?)?;
         Ok(result)
     }
-    pub fn prune(&self) {
-        if !fs::symlink_metadata(&self.root).is_ok_and(|m| {
-            m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o022 == 0
-        }) {
-            return;
-        }
+    fn save(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
+        file.write_all(bytes)?;
+        file.persist(path).map_err(|e| e.error)?;
+        Ok(())
+    }
+    // Invoked from the prompt transaction under the shared state lock.
+    pub fn prune_locked(&self) {
         let Ok(entries) = fs::read_dir(&self.root) else {
             return;
         };
@@ -206,7 +226,14 @@ impl Store {
                 .and_then(|m| m.modified())
                 .is_ok_and(|t| t.elapsed().unwrap_or_default().as_secs() > 7 * 86400)
             {
-                let _ = fs::remove_file(e.path());
+                let path = e.path();
+                if let Ok(s) = private_file::<Session>(&path) {
+                    if s.mute {
+                        let _ = self.save(&path, br#"{"mute":true}"#);
+                    } else {
+                        let _ = fs::remove_file(path);
+                    }
+                }
             }
         }
     }

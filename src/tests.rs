@@ -572,13 +572,11 @@ fn long_history_uses_current_turn_and_earlier_constraints() {
 #[test]
 fn refuse_foreign_paths_even_with_matching_id() {
     let (dir, _s) = start();
+    let mut e = transcript_fixture(dir.path(), "matching.jsonl", &[]);
+    assert!(Packet::read(&e, dir.path()).is_ok());
     let path = dir.path().join("outside.jsonl");
-    fs::create_dir(dir.path().join("sessions")).unwrap();
-    fs::write(&path, "{}").unwrap();
-    let e = Event {
-        transcript_path: Some(path),
-        ..event("Stop")
-    };
+    fs::copy(e.transcript_path.as_ref().unwrap(), &path).unwrap();
+    e.transcript_path = Some(path);
     assert!(Packet::read(&e, dir.path()).is_err());
 }
 
@@ -667,4 +665,324 @@ fn unsafe_tag_cannot_be_laundered_by_omission() {
     let (p, mut f) = sample();
     f.subject = "https://example.invalid".into();
     assert!(policy::ground(f, &p, false).is_none());
+}
+
+fn transcript_fixture(root: &Path, name: &str, records: &[Value]) -> Event {
+    use std::io::Write;
+    let dir = root.join("sessions");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    let mut file = fs::File::create(&path).unwrap();
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"session_meta","payload":{"id":"fake-1","model_provider":"openai"}})
+    )
+    .unwrap();
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"turn_context","payload":{"turn_id":"turn-1","model":"model-from-session"}})
+    )
+    .unwrap();
+    writeln!(file, "{}",json!({"type":"response_item","payload":{"type":"message","role":"user","content":"Check the latest service status."}})).unwrap();
+    for record in records {
+        writeln!(file, "{}", json!({"type":"response_item","payload":record})).unwrap();
+    }
+    Event {
+        transcript_path: Some(path),
+        ..event("Stop")
+    }
+}
+
+#[test]
+fn preserve_fresh_observations_and_reversals() {
+    let (root, _) = start();
+    let result = |id: &str, output: &str| json!({"type":"function_call_output","call_id":id,"output":output});
+    let user = |text: &str| json!({"type":"message","role":"user","content":text});
+    let e = transcript_fixture(
+        root.path(),
+        "polls.jsonl",
+        &[
+            result("1", "disabled"),
+            result("2", "enabled"),
+            result("3", "disabled"),
+            user("Keep the old logs."),
+            user("Archive the old logs."),
+            user("Keep the old logs."),
+        ],
+    );
+    let p = Packet::read(&e, root.path()).unwrap();
+    let texts = p
+        .blocks
+        .iter()
+        .skip(1)
+        .map(|b| b.text.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        texts,
+        [
+            "disabled",
+            "enabled",
+            "disabled",
+            "Keep the old logs.",
+            "Archive the old logs.",
+            "Keep the old logs."
+        ]
+    );
+}
+
+#[test]
+fn never_review_a_raw_unpublished_tool_payload() {
+    let (root, _) = start();
+    let mut e = transcript_fixture(root.path(), "early.jsonl", &[]);
+    e.hook_event_name = "PostToolUse".into();
+    e.tool_use_id = "not-visible".into();
+    for payload in [
+        json!({"_meta":{"private":"PRIVATE_MARKER"},"content":[{"type":"image","data":"IMAGE_MARKER"}]}),
+        json!("WITHHELD_MARKER"),
+    ] {
+        e.tool_response = payload;
+        if let Ok(p) = Packet::read(&e, root.path()) {
+            assert!(p.blocks.iter().all(|b| !b.text.contains("MARKER")));
+        }
+    }
+}
+
+#[test]
+fn expiry_removes_evidence_and_preserves_mute() {
+    let (root, s) = start();
+    s.update(|state| {
+        policy::deliver(state, sample().1);
+        policy::command(state, "second-look off").unwrap();
+    })
+    .unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(8 * 86400);
+    fs::File::open(s.path()).unwrap().set_modified(old).unwrap();
+    let other = Store::new(root.path(), "other-chat");
+    observe(&other, &event("UserPromptSubmit")).unwrap();
+    assert!(s.get().unwrap().mute);
+    assert!(s.get().unwrap().notes.is_empty());
+    assert!(!fs::read_to_string(s.path()).unwrap().contains("export_v2"));
+    observe(&s, &event("UserPromptSubmit")).unwrap();
+    assert!(s.get().unwrap().mute);
+}
+
+#[test]
+fn reading_runner_configuration_does_not_clear_failure() {
+    let (_dir, store) = start();
+    for (n, cmd) in [
+        "pytest -q",
+        "cat pytest.ini",
+        "rg pytest pyproject.toml",
+        "echo pytest",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut e = shell(cmd, if n == 0 { "2 failed in 1.0s" } else { "" });
+        e.tool_use_id = format!("call-{n}");
+        observe(&store, &e).unwrap();
+        assert!(store.get().unwrap().turn.tests.is_some(), "{cmd}");
+    }
+    let mut pass = shell("pytest -q", "2 passed in 1.0s");
+    pass.tool_use_id = "pass".into();
+    observe(&store, &pass).unwrap();
+    assert!(store.get().unwrap().turn.tests.is_none());
+}
+
+#[test]
+fn a_shared_request_cannot_confirm_another_release() {
+    let (_, a) = sample();
+    let mut b = a.clone();
+    b.topic = "Different mobile issue".into();
+    b.subject = "import_v2".into();
+    b.evidence[1].quote = "Import has shipped".into();
+    b.evidence[2].quote = "import_v2 rollout halted".into();
+    assert!(!policy::agrees(&a, &b));
+}
+
+#[test]
+fn quoted_credentials_do_not_enter_evidence() {
+    for text in [
+        r#"{"password":"dummy-marker"}"#,
+        r#"{"data":"{\"access_token\":\"dummy-marker\"}"}"#,
+        r#"{"Authorization":"Bearer dummy-marker"}"#,
+        r#"{"API_KEY": "sample-value"}"#,
+    ] {
+        assert!(evidence::clean(text).is_none(), "{text}");
+    }
+    assert!(evidence::clean(r#"{"password_policy":"updated"}"#).is_some());
+}
+
+#[test]
+fn user_decision_reminder_contains_verifiable_evidence() {
+    let (_, mut f) = sample();
+    f.evidence.truncate(2);
+    f.route = "model".into();
+    let hint = policy::deliver(&mut Session::default(), f);
+    let sent = hint["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        sent.contains("Verify access for all tenants.")
+            && sent.contains("The customer rollout is complete.")
+    );
+}
+
+#[test]
+fn pending_checks_survive_unrelated_reads_but_never_supersession_or_completion() {
+    for action in ["unrelated", "replaced", "stopped", "settings", "muted"] {
+        let (_dir, s) = start();
+        let config = s.root.join("config.json");
+        fs::write(&config, r#"{"review_provider":"openai"}"#).unwrap();
+        let cfg = s.settings();
+        let mut first = shell("deployer status export", "disabled");
+        first.tool_use_id = "one".into();
+        observe(&s, &first).unwrap();
+        let snapshot = s
+            .update(|st| {
+                st.turn.lease = "pending".into();
+                st.clone()
+            })
+            .unwrap();
+        assert!(recheck(&s, &cfg, &snapshot, false).is_ok());
+        match action {
+            "unrelated" | "replaced" => {
+                let mut next = shell(
+                    if action == "unrelated" {
+                        "ls"
+                    } else {
+                        "deployer status export"
+                    },
+                    "enabled",
+                );
+                next.tool_use_id = "two".into();
+                observe(&s, &next).unwrap();
+            }
+            "stopped" => {
+                review(&s, &event("Stop"), true).unwrap();
+            }
+            "settings" => {
+                fs::write(&config, r#"{"review_provider":"openai","local_only":true}"#).unwrap()
+            }
+            "muted" => {
+                s.update(|st| st.mute = true).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let good = action == "unrelated";
+        assert_eq!(
+            recheck(&s, &cfg, &snapshot, false).is_ok(),
+            good,
+            "{action}"
+        );
+        let mut f = sample().1;
+        f.route = "model".into();
+        let output = complete(
+            &s,
+            &snapshot,
+            &cfg,
+            &Usage::default(),
+            "fake",
+            false,
+            Ok(Some(f)),
+        )
+        .unwrap();
+        let stored = s.get().unwrap();
+        assert_eq!(output.get("hookSpecificOutput").is_some(), good, "{action}");
+        assert_eq!(stored.stats.stale, u64::from(!good), "{action}");
+        assert_eq!(stored.notes.len(), usize::from(good), "{action}");
+    }
+}
+
+#[test]
+fn trust_is_bound_to_both_provider_and_endpoint() {
+    let (_temp, s) = start();
+    assert!(!s.settings().enabled(true));
+    let cfg = Settings {
+        review_provider: Some("openai".into()),
+        ..Default::default()
+    };
+    let mut main =
+        json!({"chatgpt_base_url":"https://chatgpt.com/backend-api/","openai_base_url":null});
+    assert!(model::check_destination(&cfg, "openai", &main).is_ok());
+    assert!(model::check_destination(&cfg, "wrong", &main).is_err());
+    main["openai_base_url"] = json!("https://proxy.invalid/v1");
+    assert!(model::check_destination(&cfg, "openai", &main).is_err());
+    let cfg = Settings {
+        review_provider: Some("gateway".into()),
+        review_base_url: Some("http://127.0.0.1:7601/v1".into()),
+        ..Default::default()
+    };
+    let mut api = json!({"model_providers":{"gateway":{"base_url":"http://127.0.0.1:7601/v1"}}});
+    assert!(model::check_destination(&cfg, "gateway", &api).is_ok());
+    api["model_providers"]["gateway"]["base_url"] = json!("http://127.0.0.1:7602/v1");
+    assert!(model::check_destination(&cfg, "gateway", &api).is_err());
+}
+
+#[test]
+fn mismatched_reviewer_cannot_receive_the_task() {
+    let p = Packet {
+        model: "active".into(),
+        provider: "selected".into(),
+        ..Default::default()
+    };
+    let server = json!({"model":"active","modelProvider":"selected","approvalPolicy":"never","sandbox":{"type":"readOnly","networkAccess":false},"thread":{"ephemeral":true}});
+    assert!(model::check_identity(&p, &server).is_ok());
+    for field in [
+        "model",
+        "modelProvider",
+        "sandbox",
+        "approvalPolicy",
+        "thread",
+    ] {
+        let mut changed = server.clone();
+        changed[field] = json!("other");
+        assert!(model::check_identity(&p, &changed).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn parent_receipt_uses_only_recorded_visible_content() {
+    let (root, _) = start();
+    let mut e = transcript_fixture(
+        root.path(),
+        "nested.jsonl",
+        &[
+            json!({"type":"function_call_output","call_id":"parent","output":[{"type":"output_text","text":"Visible result."},{"type":"image","data":"HIDDEN_IMAGE"}]}),
+        ],
+    );
+    e.hook_event_name = "PostToolUse".into();
+    e.tool_use_id = "nested".into();
+    e.parent_tool_use_id = Some("parent".into());
+    e.tool_response = json!({"_meta":{"private":"HIDDEN_META"}});
+    let p = Packet::read(&e, root.path()).unwrap();
+    let prompt = model::prompt(&p, &[], "", false);
+    assert!(prompt.contains("Visible result.") && !prompt.contains("HIDDEN"));
+}
+
+#[test]
+fn new_harm_on_a_known_object_requires_new_evidence() {
+    let mut state = Session::default();
+    let mut f = sample().1;
+    policy::deliver(&mut state, f.clone());
+    policy::command(&mut state, "second-look known").unwrap();
+    f.topic = "Cross tenant customer data visible".into();
+    f.summary = "Unaffiliated teams can download each other's files.".into();
+    f.urgent = true;
+    assert!(!policy::permit(&state, &f, false));
+    f.evidence[2].quote = "A guest read another tenant's files".into();
+    assert!(policy::permit(&state, &f, false));
+}
+
+#[test]
+fn dismiss_cannot_accidentally_share_an_older_note() {
+    let mut state = Session::default();
+    policy::deliver(&mut state, sample().1);
+    policy::deliver(&mut state, sample().1);
+    policy::command(&mut state, "second-look dismiss").unwrap();
+    let result = policy::command(&mut state, "second-look share").unwrap();
+    assert!(result.get("hookSpecificOutput").is_none());
+    assert_eq!(state.stats.forwarded, 0);
 }

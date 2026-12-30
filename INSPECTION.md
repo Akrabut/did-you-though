@@ -1,46 +1,77 @@
-# What Second Look borrows and what changes
+# Design and configuration
 
-## Claude Code
+## What informed this design
 
-The useful part of [You should know](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions) is the second perspective. It should surface one consequential thing that might otherwise go unnoticed. The human can decide whether the main agent should act on a note. Treating every issue as a notification would put triage back on the user.
+[Claude Code’s You should know](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions) periodically looks for one consequential thing a person might have missed. It uses the current model, lets a person inspect or dismiss a note, and shares it with the main conversation only on request.
 
-I checked the installed Claude Code 2.1.300 plugin metadata and the names of its feedback and cadence fields, the public behavior docs, and the [published extension API](https://github.com/anthropics/claude-code/blob/705f5bd48dadf27760f57b10db3c4b70f8691dc7/mods/types/claude-code.d.ts#L3691-L3723). The actual built-in reviewer was absent from [the published mods](https://github.com/anthropics/claude-code/tree/705f5bd48dadf27760f57b10db3c4b70f8691dc7/mods). Its exact prompt, thresholds, and internal inference method remain unverified. I also read [a community Claude implementation](https://github.com/kenryu42/just-so-you-know) for examples of feedback and forwarding. Second Look has its own prompt and code.
+The comparison for this release used the signed macOS [Claude Code 2.1.358 distribution](https://github.com/anthropics/claude-code/releases/tag/v2.1.358), its built-in plugin inventory, the published documentation and the [extension API at that tag](https://github.com/anthropics/claude-code/blob/ff48a07d3757af172f872b73df0d97143f0330d9/mods/types/claude-code.d.ts#L3685-L3717). The built-in reviewer’s implementation is absent from [the published mods](https://github.com/anthropics/claude-code/tree/ff48a07d3757af172f872b73df0d97143f0330d9/mods). Its exact prompt and internal thresholds are unknown.
 
-## Codex port
+Three [recent changes](https://github.com/anthropics/claude-code/blob/ff48a07d3757af172f872b73df0d97143f0330d9/CHANGELOG.md) informed our choices. Version 2.1.333 revisited topic suppression across sessions. Version 2.1.340 cut back on dismissal questionnaires. Version 2.1.341 reduced the frequency of notes.
 
-[iliaal/codex-you-should-know 0.4.0](https://github.com/iliaal/codex-you-should-know/tree/8522372f19581219852788767b3d71a879f12f09) uses hooks, a background reviewer, quote validation and confirmation. The first Python prototype used a narrower set of local checks.
+| Decision | Second Look |
+| --- | --- |
+| Who gets a note? | The human gets consequential unresolved findings. Codex can receive a separate quiet hint while it can still fix a gap. |
+| What counts as a repeat? | Compare topic, subject, category and wording within a chat. Separate chats have independent history. A different urgent consequence with fresh result evidence can surface on a previously discussed object. |
+| What does feedback cost? | No questionnaire. `second-look why` labels evidence by role. `known` and `dismiss` affect future interruptions. A mute survives note expiry. Full commands avoid consuming ordinary numeric replies. |
+| When is a warning warranted? | One useful observation, grounded in distinct records. Recheck the newest evidence before interrupting. A corrected outcome or explicit acceptance usually ends the matter. |
 
-The Rust version keeps confirmation and adopts a broader definition of what deserves attention. A result may be literally true and still omit the fact that matters most. For example, an approved digital proof might save a launch even if standard delivery is late.
+The [community Codex port](https://github.com/iliaal/codex-you-should-know/tree/dbbe3c3ec96b54630ef8d218fff761448509bb85) demonstrates quote validation, review cadence and candidate confirmation. We also consulted [a community Claude implementation](https://github.com/kenryu42/just-so-you-know). Second Look has its own Rust implementation, [review instructions](src/judge.md) and [delivery rules](src/policy.rs).
 
-## Who needs to know?
+## Provider routing
 
-| Evidence | While Codex is working | When the answer is ready |
-| --- | --- | --- |
-| Customer access is still disabled | Remind Codex quietly if it is moving on too soon. | Tell the user if the answer claims the rollout is complete. |
-| A cross-service handoff removed the old recovery path | Flag an urgent, confirmed irreversible effect or an unapproved commitment. | Explain what the owner can no longer do, unless already disclosed. |
-| The comparison uses non-equivalent cohorts | Give Codex a chance to correct the calculation or conclusion. | Warn if the recommendation rests on an invalid comparison. |
-| A retry passed, a choice was accepted, or a caveat was explained | Stay quiet. | Stay quiet. |
+The [Codex hooks](https://learn.chatgpt.com/docs/hooks) expose a model and a transcript path. Second Look selects the hook’s model or the matching turn’s model. Session metadata supplies the provider ID. Neither identifies every URL override of the original process.
 
-The reviewer compares the current evidence with earlier commitments and later corrections. A repository change within a thread does not reset the goal. There is no profile-wide feed of unrelated conversations. The optional focus file is the shared input for persistent user priorities.
+The local plugin opens a separate [Codex app-server](https://learn.chatgpt.com/docs/app-server) with the same Codex home. It requires a configured destination, verifies the provider ID and base URL in the reviewer configuration, then checks the model, provider, ephemeral thread and read-only sandbox returned by the server. A mismatch suppresses review. An unavailable CLI, unsupported provider or missing log also leaves only the local checks.
 
-The model must quote distinct visible records. A command describes intent. An observed result can establish an effect. A direct user instruction and a conflicting assistant decision can establish a scope change without a tool result. Quote matching checks provenance. It cannot establish that the conclusion follows. The same reviewer takes a second pass at human alerts and can retract them. This is a challenge step, with the possibility of correlated errors.
+**The destination you select governs review traffic across this Codex home.** One-off CLI flags and project-specific account, gateway, region or profile settings may differ from the reviewer’s. The hook cannot prove that both processes share an account or endpoint. Use a dedicated Codex home or local checks if these vary within a profile. Never enable direct OpenAI review for projects whose policy requires a gateway.
 
-## Which model, and what is cached?
+Standard `setup openai` selects the normal OpenAI configuration. It looks for the bundled CLI in fixed application locations, then common system installation paths. Pass the absolute path of a trusted CLI as the last argument if needed. Hook execution ignores repository PATH entries. A package manager shim may need a system Node install or an adjacent Node executable.
 
-Claude’s public `model.fork` contract describes replaying the main request’s model, system prompt, tools and messages, then appending a short reviewer request. Codex’s [hook interface](https://learn.chatgpt.com/docs/hooks) exposes a model and session information. It does not expose that exact request prefix. [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) depends on matching prefixes. Model selection alone cannot ensure a cache hit.
+A custom gateway must already work with the CLI’s home configuration. Configure `review_provider` to the exact provider ID and `review_base_url` to the exact base URL. The reviewer does not copy arbitrary API key environment variables or project configuration. Additional authentication schemes may not work.
 
-Second Look gets the model from the hook or the matching active turn in the local session transcript. It gets the provider from session metadata and checks the model and provider returned by [Codex app-server](https://learn.chatgpt.com/docs/app-server). A mismatch cancels review. The review uses medium effort to keep the final check practical. The main model’s effort can differ.
+```json
+{
+  "review_provider": "my-gateway",
+  "review_base_url": "https://gateway.example.org/v1",
+  "codex": "/usr/local/bin/codex"
+}
+```
 
-Each check opens an ephemeral reviewer thread. Its second pass appends a challenge to that thread so the first pass can be cached. No main-chat cache savings are assumed. In a three-turn probe on the same review thread, cached input was 0 of 4,386 tokens, then 4,383 of 4,571 and 4,568 of 4,753. Actual results vary. The plugin records the counters its host reports. See [evaluation details](EVALUATION.md).
+## Settings
 
-## Rust and latency
+Settings live in `$CODEX_HOME/second-look/config.json`. Without `CODEX_HOME` the default directory is `~/.codex/second-look/`. `setup openai` creates the file without replacing existing settings. If you have an existing config, merge the intended settings by hand. Use private permissions and keep credentials out of this file.
 
-The synchronous path starts a process, parses the event, updates a small thread record and exits. That repeats after every tool call. Rust makes a measurable difference for this part. An equivalent minimal Go reader was also fast. The large latency is model inference. Background review can overlap ordinary work. A last check of the completed answer has to see the answer and can delay turn completion. Set `skip_final_review` to trade that coverage for speed.
+```json
+{
+  "review_provider": "openai",
+  "local_only": false,
+  "skip_final_review": false,
+  "skip_background_review": false
+}
+```
 
-## Operating boundaries
+- `local_only` disables both model hooks. The presence of `SECOND_LOOK_LOCAL_ONLY` in the host environment has the same effect. Remove the variable to restore normal operation. Missing, invalid or untrusted settings default to local checks.
+- `skip_final_review` keeps automatic local checks and quiet background review. The completed answer can contain a new unsupported claim, so this setting trades coverage for speed.
+- `skip_background_review` disables the in-progress review and its quiet reminders. Final model checks can still run.
+- `codex` can specify an absolute, trusted executable. `review_base_url` pins an explicit endpoint. Do not put secrets in URLs.
+- `./plugin/second-look status THREAD_ID` prints thread counters, the last selected model, reported token usage and the last outcome. With no argument, it uses `CODEX_THREAD_ID` if available.
 
-The plugin asks the reviewer to use supplied evidence only. It runs its Codex child in a read-only working directory policy with approvals disabled, disables plugins, hooks, shell, apps, web search, configured MCP servers and delegation, checks the effective configuration and rejects unexpected server requests and tool events. This is defense in depth. The host can still advertise built-in operations such as patching on some versions. Do not treat it as a general-purpose sandbox for untrusted executables.
+To disable model review during a task, set `local_only` or submit `second-look off`. Changes are checked before each inference request and again before delivery. A request already sent cannot be recalled.
 
-The model sees a selected evidence window of about 100 KB of visible text before JSON encoding, plus preferences, prior notes and instructions. To find earlier requirements, the reader scans older records for user directions and turn boundaries, retaining richer detail for the most recent 8 MiB of the log. The plugin cannot reliably recover facts found only in omitted, clipped, unsupported or sensitive records. A new edit, recognized replacement test or PR status, revised goal, changed assistant explanation or finished turn can invalidate a pending note. Late results never reopen a completed turn.
+## What the reviewer sees
 
-The hook API supports warnings and additional context. The plugin does not provide a custom clickable Claude banner or persistent desktop panel. The integration tests cover the app-server boundary. Rendering and daily usefulness still need observation in a real desktop session.
+The [reader](src/evidence.rs) checks that the transcript belongs to the current local session and turn. It prioritizes the initial goal, recent directions and earlier constraints. It selects roughly 100 KB of visible text from the user, assistant and tools, plus focus preferences, previous notes and instructions. It reads older records for user goals and boundaries, and retains more detail from the most recent 8 MiB of the log. If a nested tool is represented by its parent shell command, the reader uses that recorded result. It never substitutes the raw unflushed tool response.
+
+Long records can be clipped or skipped. Common credential formats are filtered, but private content may survive filtering. Tool output can be misleading. An exact quote proves where text came from. The judgment about its meaning can still be wrong.
+
+A human-facing proposal needs two or three distinct, verified excerpts and a confirming pass on the same issue. The same reviewer attempts to disprove its first assessment. Both passes can make the same error. A model-facing hint should point at something Codex can still check. Local contradiction checks use narrow English patterns and specific result formats. They do not need model calls.
+
+The plugin asks for a read-only, ephemeral thread with approvals disabled. It turns off plugins, hooks, configured MCP servers, shell, apps, web search and delegation, checks the effective configuration and rejects unexpected tool events or requests. A host may still advertise some built-in operations. Only run trusted Codex binaries. Hook text marked as untrusted still depends on how the receiving model interprets it.
+
+## Timing and cache behavior
+
+After a first change, a high-impact event or six tools, the background reviewer becomes eligible. Further ordinary reviews generally need another six operations and 45 seconds, or three operations and two minutes. Important events can trigger earlier. Repeated negative feedback slows routine reviews. A completed turn, revised request, replacement result for a recent operation or a new edit can invalidate a pending finding.
+
+Tool-backed answers and consequential decisions can receive a final check at `Stop`. The model deadlines are 62 seconds in the background and 30 seconds at completion. The outer hooks allow 75 and 40 seconds respectively. Standard human warnings have a two-minute cooldown. A distinct urgent event or a local contradiction can still surface. The reviewer never schedules a recurring job.
+
+Claude’s published `model.fork` contract supports reusing the session request prefix. Codex hooks do not expose that exact prefix. [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) depends on matching prefixes. Second Look follows the session model at medium reasoning effort and appends any challenge to the same short-lived reviewer thread. Reported cache hits apply to that reviewer. No main-chat cache savings are assumed.

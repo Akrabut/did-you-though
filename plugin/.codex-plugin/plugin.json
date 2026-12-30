@@ -1,7 +1,7 @@
 {
   "name": "second-look",
-  "version": "0.2.0",
-  "description": "Surface consequential decisions for the user and quietly flag fixable gaps to Codex. Uses the active model for independent review when the model hooks are trusted.",
+  "version": "0.3.0",
+  "description": "Surface consequential decisions for the user and quietly flag fixable gaps to Codex. Local checks by default. Opt in to reviews with the active model.",
   "hooks": "./hooks/hooks.json",
   "interface": {
     "displayName": "Second Look",
