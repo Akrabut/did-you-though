@@ -34,7 +34,7 @@ There were 56 inference turns across 39 checks. The host reported 312,634 input 
 
 ## Local and integration tests
 
-The 61 Rust tests check state transitions, quote provenance, trustworthy destinations, stale replies, duplicate receipts, corrected tests, expiry and long histories. Run `cargo test --locked` or `./build.sh`. The latter builds the executable needed for the integration test.
+The 62 Rust tests check state transitions, quote provenance, trustworthy destinations, stale replies, duplicate receipts, corrected tests, expiry and long histories. Run `cargo test --locked` or `./build.sh`. The latter builds the executable needed for the integration test.
 
 ```sh
 python3 -B tests/engine_smoke.py
@@ -47,7 +47,9 @@ This test starts real Codex app servers with temporary profiles and scripted loo
 | Apple silicon macOS 27.2.1 | Rust 1.97.1. Codex 0.157.1, stable 0.180.0 and the desktop app’s bundled 0.180.0-alpha.5.1. |
 | Linux ARM64 and x86-64 | Rust 1.91.1 on Debian Bookworm, with the x86-64 build running under emulation. Codex 0.180.0 in network-isolated containers. |
 
-All engines exercised seven scenarios. In the final-only scenario the assistant claimed that an edited setting was unchanged. The Stop hook returned one warning, the turn completed normally and there was no extra main-model request. A veto on the second pass suppressed a proposed note without forwarding or storing it. A confirmed warning reached the human and was shared only on request. A quiet reminder reached a later model request. A local read-only violation raised a warning without model calls. Disabling review during inference prevented the second pass. A mismatched destination sent zero review requests.
+All engines exercised nine scenarios. Three covered the default local checks. A patch after a read-only request raised one warning. Temporary `pytest` and `gh` executables simulated a failing test run and an open PR. When the assistant claimed success, each Stop hook returned one warning. The turns completed without any model review requests.
+
+Six scenarios covered optional model review. A final answer claimed an edited setting was unchanged. The Stop hook returned one warning and the turn completed without an extra main-model request. A veto on the second pass suppressed a proposed note without forwarding or storing it. A confirmed warning reached the human and was shared only on request. A quiet reminder reached a later model request. Disabling review during inference prevented the second pass. A mismatched destination sent zero review requests.
 
 The Linux container initially denied the scripted main task’s write inside the nested sandbox. For the Linux run only, the fixture’s first main turn used the host’s `externalSandbox` policy inside the isolated, unprivileged container. The reviewer retained its read-only policy. The checked-in fixture uses normal workspace-write settings. These are engine-level checks. The desktop window itself and long-term use in real projects were not evaluated.
 

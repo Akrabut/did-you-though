@@ -149,10 +149,10 @@ fn record_tests(t: &mut Turn, cmd: &str, out: &str) {
         }
     } else {
         // A compound command may have rerun a suite. Its combined output
-        // cannot reliably establish a failure for that suite.
+        // cannot reliably identify a script's runner or establish a failure.
         for runner in cmd
             .split([';', '&', '|', '\n'])
-            .filter_map(|part| test_runner(part.split(['<', '>']).next()?, out))
+            .filter_map(|part| normalized_runner(part.split(['<', '>']).next()?))
         {
             t.test_failures
                 .retain(|(name, _)| !supersedes(name, runner));
@@ -290,10 +290,12 @@ pub fn contradiction(t: &Turn, answer: &str) -> Option<(&'static str, String)> {
     if t.unmerged_prs.is_empty() && t.test_failures.is_empty() {
         return None;
     }
+    // A quoted subject can narrow a claim. Deleting it would turn
+    // "`Jest` tests passed" into a claim about every test runner.
     let clean = rx!(r"(?ms)^ *```.*?^ *```|`[^`\n]+`|^\s*>[^\n]*$")
-        .replace_all(answer, "")
+        .replace_all(answer, "[quoted]")
         .replace("**", "");
-    // Split once after removing quoted material. Each full sentence owns
+    // Split once after masking quoted material. Each full sentence owns
     // its punctuation, so one correct claim cannot consume the next match.
     let lines = rx!(r"([.!?])[ \t]+").replace_all(&clean, "$1\n");
     let claims = || {

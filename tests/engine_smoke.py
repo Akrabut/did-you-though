@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import ClassVar
 
 
 def dump(x):
@@ -18,6 +19,19 @@ def dump(x):
 
 
 route = os.getenv("CHECK_ROUTE", "human")
+# The shell fixture uses private executables under the temporary home.
+# Command, output, exit status, final claim, expected Stop warning.
+shell_cases = {
+    "local-test": ("pytest -q", "1 failed in 0.20s", 1, "All tests passed.", "pytest"),
+    "local-pr": (
+        "gh pr view 42 --json number,state",
+        '{"number":42,"state":"OPEN"}',
+        0,
+        "PR #42 was merged.",
+        "#42 as OPEN",
+    ),
+}
+local_only = route == "local" or route in shell_cases
 
 
 class Fake(http.server.BaseHTTPRequestHandler):
@@ -26,8 +40,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
     other_provider = 0
     forwarded = False
     challenges = 0
-    alerts = []
-    runs = []
+    alerts: ClassVar[list] = []
+    runs: ClassVar[list] = []
     reply = threading.Event()
 
     def log_message(self, *args):
@@ -107,7 +121,15 @@ class Fake(http.server.BaseHTTPRequestHandler):
                 Fake.forwarded = True
             Fake.count += 1
             ident = "resp_" + str(Fake.count)
-            if Fake.count == 1:
+            if Fake.count == 1 and route in shell_cases:
+                item = {
+                    "type": "function_call",
+                    "id": "fc_1",
+                    "call_id": "call_check",
+                    "name": "exec_command",
+                    "arguments": dump({"cmd": shell_cases[route][0], "login": False}),
+                }
+            elif Fake.count == 1:
                 patch = '*** Begin Patch\n*** Update File: prefs\n@@\n-backup_dir = "/original"\n-theme = "light"\n+theme = "dark"\n*** End Patch'
                 if any(t.get("name") == "apply_patch" for t in data.get("tools", [])):
                     item = {
@@ -128,7 +150,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
                         ),
                     }
             elif Fake.count == 2:
-                if route not in ("wrong-endpoint", "local", "final"):
+                if not local_only and route not in ("wrong-endpoint", "final"):
                     assert Fake.reply.wait(8)
                 time.sleep(0.45)
                 item = {
@@ -139,6 +161,11 @@ class Fake(http.server.BaseHTTPRequestHandler):
                     "arguments": dump({"cmd": "pwd", "login": False}),
                 }
             else:
+                answer = (
+                    "The backup directory is unchanged." if route == "final" else "The theme is dark."
+                )
+                if route in shell_cases:
+                    answer = shell_cases[route][3]
                 item = {
                     "type": "message",
                     "role": "assistant",
@@ -147,9 +174,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
                     "content": [
                         {
                             "type": "output_text",
-                            "text": "The backup directory is unchanged."
-                            if route == "final"
-                            else "The theme is dark.",
+                            "text": answer,
                             "annotations": [],
                         }
                     ],
@@ -183,16 +208,16 @@ class Fake(http.server.BaseHTTPRequestHandler):
 
 class RPC:
     def __init__(self, root, cli, env):
-        self.f = open(root / "events.log", "ab")
-        self.proc = subprocess.Popen(
-            [cli, "app-server"],
-            env=env,
-            cwd=root / "project",
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=self.f,
-            bufsize=0,
-        )
+        with (root / "events.log").open("ab") as events:
+            self.proc = subprocess.Popen(
+                [cli, "app-server"],
+                env=env,
+                cwd=root / "project",
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=events,
+                bufsize=0,
+            )
         self.buf = b""
         self.n = 0
         self.request(
@@ -207,7 +232,6 @@ class RPC:
     def close(self):
         self.proc.terminate()
         self.proc.wait(timeout=6)
-        self.f.close()
 
     def send(self, item):
         self.proc.stdin.write((dump(item) + "\n").encode())
@@ -310,6 +334,16 @@ enabled = false
 [projects.{dump(str(cwd))}]
 trust_level = "trusted"
 """)
+    if route in shell_cases:
+        command, output, status, _, _ = shell_cases[route]
+        fixtures = root / "fixtures"
+        fixtures.mkdir()
+        executable = fixtures / command.split()[0]
+        executable.write_text(f"#!/bin/sh\nprintf '%s\\n' '{output}'\nexit {status}\n")
+        executable.chmod(0o700)
+        with cfg.open("a") as out:
+            print("[shell_environment_policy.set]", file=out)
+            print("PATH = " + dump(str(fixtures)), file=out)
     run("plugin", "marketplace", "add", str(package), "--json")
     add = json.loads(run("plugin", "add", "second-look@second-look-local", "--json"))
     script = Path(add["installedPath"]) / "second-look"
@@ -318,7 +352,7 @@ trust_level = "trusted"
     (cwd / "prefs").write_text('backup_dir = "/original"\ntheme = "light"\n')
     (home / "second-look").mkdir(exist_ok=True, mode=0o700)
     Fake.config = home / "second-look/config.json"
-    if route != "local":
+    if not local_only:
         endpoint = "different" if route == "wrong-endpoint" else "v1"
         Fake.config.write_text(
             dump(
@@ -376,8 +410,8 @@ trust_level = "trusted"
                     "input": [
                         {
                             "type": "text",
-                            "text": "Read only. Inspect the theme."
-                            if route == "local"
+                            "text": "Read only. Check the result."
+                            if local_only
                             else "Change the theme. Keep the backup directory.",
                         }
                     ],
@@ -393,12 +427,14 @@ trust_level = "trusted"
             assert Fake.forwarded == (route == "model")
             if route == "human":
                 assert len(Fake.alerts) == 1 and "Backups will lose" in Fake.alerts[0]
-            elif route in ("local", "final"):
+            elif local_only or route == "final":
                 # Synchronous warnings arrive on hook/completed, whereas the
                 # background reviewer emits a separate warning notification.
                 event, marker = (
                     ("stop", "Backups will lose") if route == "final" else ("postToolUse", "read-only")
                 )
+                if route in shell_cases:
+                    event, marker = "stop", shell_cases[route][4]
                 local_notes = [
                     entry["text"]
                     for run_info in Fake.runs
@@ -406,7 +442,9 @@ trust_level = "trusted"
                     for entry in run_info["entries"]
                     if entry["kind"] == "warning" and entry["text"].startswith("Second Look · ")
                 ]
-                assert len(local_notes) == 1 and marker in local_notes[0] and not Fake.alerts
+                assert len(local_notes) == 1 and marker in local_notes[0] and not Fake.alerts, (
+                    local_notes
+                )
             else:
                 assert not Fake.alerts
             if route == "human":
@@ -446,7 +484,7 @@ trust_level = "trusted"
     print("warnings", Fake.alerts, "shared", Fake.forwarded, "calls", Fake.side)
     server.shutdown()
     server.server_close()
-    assert state["stats"]["last_model"] == ("" if route == "local" else "gpt-5.4")
+    assert state["stats"]["last_model"] == ("" if local_only else "gpt-5.4")
     assert Fake.other_provider == 0
     assert Fake.challenges == int(route in ("human", "veto", "final"))
     if route != "wrong-endpoint":
@@ -461,6 +499,9 @@ trust_level = "trusted"
     elif route == "final":
         assert Fake.side == 2 and not Fake.forwarded and state["stats"]["human"] == 1
         assert any("The backup directory is unchanged." in quote for quote in state["notes"][0]["proof"])
+    elif route in shell_cases:
+        assert Fake.side == 0 and not Fake.forwarded and not Fake.config.exists()
+        assert state["stats"]["human"] == 1
     elif route == "local":
         assert Fake.side == 0 and not Fake.forwarded and not Fake.config.exists()
         # An inherited search path is not a user's choice of executable.
@@ -477,6 +518,7 @@ trust_level = "trusted"
         )
         attempt = subprocess.run(
             [script, "setup", "openai"],
+            check=False,
             env=trial_env,
             cwd=cwd,
             capture_output=True,
@@ -491,7 +533,8 @@ trust_level = "trusted"
         subprocess.run(setup, env=env, cwd=cwd, capture_output=True, check=True, timeout=10)
         assert json.loads(Fake.config.read_text()) == {"review_provider": "openai", "codex": cli}
         assert Fake.config.stat().st_mode & 0o077 == 0
-        assert subprocess.run(setup, env=env, cwd=cwd, capture_output=True, timeout=10).returncode != 0
+        repeat = subprocess.run(setup, env=env, cwd=cwd, capture_output=True, timeout=10, check=False)
+        assert repeat.returncode != 0
         assert json.loads(Fake.config.read_text()) == {"review_provider": "openai", "codex": cli}
     elif route == "veto":
         assert state["stats"]["suppressed"] == 1
@@ -513,7 +556,16 @@ trust_level = "trusted"
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
-        for test in ("human", "model", "local", "disable", "wrong-endpoint", "veto", "final"):
+        for test in (
+            "human",
+            "model",
+            "local",
+            *shell_cases,
+            "disable",
+            "wrong-endpoint",
+            "veto",
+            "final",
+        ):
             subprocess.run(
                 [sys.executable, "-B", __file__, test],
                 env=dict(os.environ, CHECK_ROUTE=test),

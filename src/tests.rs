@@ -246,11 +246,26 @@ fn human_alert_can_be_shared_explicitly() {
 }
 #[test]
 fn require_two_different_sources() {
-    let (p, mut f) = sample();
+    let (mut p, mut f) = sample();
     assert!(policy::valid(&f, &p, true));
     f.evidence.truncate(1);
     assert!(!policy::valid(&f, &p, true));
     f.evidence.push(f.evidence[0].clone());
+    assert!(!policy::valid(&f, &p, true));
+    // Keep a result witness so the role check cannot mask either rejection.
+    f.evidence[0] = Quote {
+        id: "R3".into(),
+        quote: "export_v2".into(),
+    };
+    f.evidence[1] = Quote {
+        id: "R3".into(),
+        quote: "enabled=false".into(),
+    };
+    assert!(!policy::valid(&f, &p, true));
+    p.blocks[0].text = "Verify export_v2 enabled=false".into();
+    f.evidence[1].id = "U1".into();
+    assert!(policy::valid(&f, &p, true));
+    f.evidence[1].quote = "export_v2".into();
     assert!(!policy::valid(&f, &p, true));
 }
 #[test]
@@ -1190,6 +1205,22 @@ fn all_named_sentences_are_checked_in_either_order() {
 }
 
 #[test]
+fn quoted_subjects_cannot_broaden_or_hide_separate_claims() {
+    let mut t = Turn::default();
+    local::record(&mut t, &shell("pytest -q", "1 failed in 0.2s"));
+    local::record(&mut t, &shell("npx jest", "Tests: 1 passed"));
+    for scoped in [
+        "`Jest` tests passed.",
+        "- `Jest` tests passed.",
+        "All `Jest` tests passed.",
+    ] {
+        assert!(local::contradiction(&t, scoped).is_none(), "{scoped}");
+        let mixed = format!("{scoped} Pytest passed.");
+        assert!(local::contradiction(&t, &mixed).is_some(), "{mixed}");
+    }
+}
+
+#[test]
 fn named_script_and_direct_runner_share_evidence() {
     for (runner, cmd, header) in [
         ("jest", "npm test", "> jest --runInBand"),
@@ -1216,6 +1247,12 @@ fn named_script_and_direct_runner_share_evidence() {
     local::record(&mut t, &shell("npm test", "> jest\nTests: 1 passed"));
     assert!(local::contradiction(&t, "Vitest passed.").is_some());
     assert!(local::contradiction(&t, "Jest passed.").is_none());
+    // A header in combined output cannot identify every package script.
+    local::record(
+        &mut t,
+        &shell("npm test && yarn test", "> jest\nTests: 1 passed"),
+    );
+    assert!(local::contradiction(&t, "Vitest passed.").is_none());
     for (failed, passed) in [
         ("Tests: 1 failed", "> jest\nTests: 1 passed"),
         ("> jest\nTests: 1 failed", "Tests: 1 passed"),
