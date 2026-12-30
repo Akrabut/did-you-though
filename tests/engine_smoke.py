@@ -25,7 +25,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
     side = 0
     other_provider = 0
     forwarded = False
-    proposed = None
+    challenges = 0
     alerts = []
     runs = []
     reply = threading.Event()
@@ -63,7 +63,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
             text = inputs[-1]
             print("side", Fake.side, len(text), "challenge", text.startswith("Phase challenge"))
             if text.startswith("Phase challenge"):
-                decision = Fake.proposed
+                Fake.challenges += 1
+                decision = {"finding": None if route == "veto" else "confirm"}
             elif "conversation=" in text and '"at_completion":false' in text:
                 rows = json.loads(text.rsplit("\nconversation=", 1)[1].split("\nstate=")[0])
                 citations = []
@@ -87,7 +88,6 @@ class Fake(http.server.BaseHTTPRequestHandler):
                         "evidence": citations,
                     }
                 }
-                Fake.proposed = decision
                 if route == "disable":
                     # Revoke consent after the first request, before the challenge.
                     Fake.config.write_text(dump({"local_only": True}))
@@ -435,6 +435,7 @@ trust_level = "trusted"
     server.server_close()
     assert state["stats"]["last_model"] == ("" if route == "local" else "gpt-5.4")
     assert Fake.other_provider == 0
+    assert Fake.challenges == int(route in ("human", "veto"))
     if route != "wrong-endpoint":
         assert state["stats"]["failures"] == 0
     if route == "human":
@@ -476,6 +477,9 @@ trust_level = "trusted"
         assert Fake.config.stat().st_mode & 0o077 == 0
         assert subprocess.run(setup, env=env, cwd=cwd, capture_output=True, timeout=10).returncode != 0
         assert json.loads(Fake.config.read_text()) == {"review_provider": "openai", "codex": cli}
+    elif route == "veto":
+        assert state["stats"]["suppressed"] == 1
+        assert not state["notes"] and not Fake.alerts and not Fake.forwarded and Fake.side == 3
     elif route == "wrong-endpoint":
         assert state["stats"]["last_outcome"] == "provider URL mismatch"
         assert not Fake.alerts and not Fake.forwarded and Fake.side == 0
@@ -493,7 +497,7 @@ trust_level = "trusted"
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
-        for test in ("human", "model", "local", "disable", "wrong-endpoint"):
+        for test in ("human", "model", "local", "disable", "wrong-endpoint", "veto"):
             subprocess.run(
                 [sys.executable, "-B", __file__, test],
                 env=dict(os.environ, CHECK_ROUTE=test),

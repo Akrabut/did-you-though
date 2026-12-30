@@ -53,14 +53,14 @@ Use these exact messages in the chat. Ordinary replies, including bare numbers, 
 
 | Message | Effect |
 | --- | --- |
-| `second-look why` | Show the latest open note and its supporting excerpts locally. |
+| `second-look why` | Inspect the newest human note while it is open. Model findings include excerpts. Local checks describe the observation directly. |
 | `second-look share` | Ask Codex to recheck the note and evidence. This starts a model turn. |
 | `second-look known` | Mark the topic as understood. |
 | `second-look dismiss` | Close the note without a survey. Repeated dismissals slow down ordinary interruptions. |
 | `second-look off` or `second-look on` | Mute or resume checks for this conversation. |
 | `second-look status` | Show mode, counts and the latest review outcome. |
 
-A human note stays local to the hook unless you explicitly share it. The independent reviewer may see earlier notes in the same conversation. A quiet reminder goes to Codex as untrusted context to check. It cannot authorize an action. Second Look never undoes edits, blocks tools or rewrites the answer.
+Closing the newest note never selects an older one for sharing. The main Codex model only receives a human note if you explicitly share it. The independent reviewer may see earlier notes in the same conversation. A quiet reminder goes to Codex as untrusted context to check. It cannot authorize an action. Second Look never undoes edits, blocks tools or rewrites the answer.
 
 ### Make it useful to you
 
@@ -79,7 +79,7 @@ This text applies across the profile. Keep it free of private details. It must b
 
 ## Data and limitations
 
-The plugin uses a bounded selection from the local thread, including earlier requirements across working directories. It skips hidden reasoning, developer messages and raw unpublished hook payloads. Filtering common secrets is best effort. Do not enable model review where sending that material would be inappropriate.
+The plugin uses a bounded selection from the local thread, including earlier requirements across working directories. It skips hidden reasoning, developer messages and raw unpublished hook payloads. Filtering common secrets is best effort. Turning review on again can include earlier messages from this chat, including text written while muted. Use a separate chat that stays local-only for material that must never enter a later review.
 
 Local state under `$CODEX_HOME/second-look/` includes counters, hashes, and up to 16 notes with evidence per thread. Expired notes are pruned on later activity after seven days. A mute survives expiry. Incomplete logs, changed tool formats, timeouts and incorrect model judgments can cause misses or false alerts. Silence is no guarantee of correctness.
 

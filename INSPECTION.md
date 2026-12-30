@@ -56,7 +56,7 @@ Settings live in `$CODEX_HOME/second-look/config.json`. Without `CODEX_HOME` the
 - `codex` can specify an absolute, trusted executable. `review_base_url` pins an explicit endpoint. Do not put secrets in URLs.
 - `./plugin/second-look status THREAD_ID` prints thread counters, the last selected model, reported token usage and the last outcome. With no argument, it uses `CODEX_THREAD_ID` if available.
 
-To disable model review during a task, set `local_only` or submit `second-look off`. Changes are checked before each inference request and again before delivery. A request already sent cannot be recalled.
+To disable model review during a task, set `local_only` or submit `second-look off`. Changes are checked before each inference request and again before delivery. A request already sent cannot be recalled. These settings pause checks. Resuming later can include material from muted turns in the same chat.
 
 ## What the reviewer sees
 
@@ -64,7 +64,7 @@ The [reader](src/evidence.rs) checks that the transcript belongs to the current 
 
 Long records can be clipped or skipped. Common credential formats are filtered, but private content may survive filtering. Tool output can be misleading. An exact quote proves where text came from. The judgment about its meaning can still be wrong.
 
-A human-facing proposal needs two or three distinct, verified excerpts and a confirming pass on the same issue. The same reviewer attempts to disprove its first assessment. Both passes can make the same error. A model-facing hint should point at something Codex can still check. Local contradiction checks use narrow English patterns and specific result formats. They do not need model calls.
+A human-facing proposal needs two or three distinct, verified excerpts and a confirming pass on the same issue. The same reviewer attempts to disprove its first assessment. It can approve the original wording, lower its urgency or withdraw it. A replacement finding is rejected. Both passes can make the same error. A model-facing hint should point at something Codex can still check. Local contradiction checks use narrow English patterns and specific result formats. They do not need model calls.
 
 The plugin asks for a read-only, ephemeral thread with approvals disabled. It turns off plugins, hooks, configured MCP servers, shell, apps, web search and delegation, checks the effective configuration and rejects unexpected tool events or requests. A host may still advertise some built-in operations. Only run trusted Codex binaries. Hook text marked as untrusted still depends on how the receiving model interprets it.
 

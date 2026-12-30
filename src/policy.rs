@@ -111,25 +111,6 @@ fn same_label(a: &str, b: &str) -> bool {
 fn same(topic: &str, object: &str, category: &str, n: &Memo) -> bool {
     same_label(topic, &n.topic) || (category == n.category && same_label(object, &n.object))
 }
-pub fn agrees(a: &Finding, b: &Finding) -> bool {
-    if a.category != b.category || a.route != b.route {
-        return false;
-    }
-    // One general request or tool invocation can cover unrelated issues.
-    let shared_observation = a.evidence.iter().any(|x| {
-        x.id.starts_with(['R', 'A'])
-            && x.quote.chars().count() >= 12
-            && b.evidence
-                .iter()
-                .any(|y| x.id == y.id && x.quote == y.quote)
-    });
-    let topic = same_label(&a.topic, &b.topic);
-    if !a.subject.is_empty() && !b.subject.is_empty() && !same_label(&a.subject, &b.subject) {
-        return topic && shared_observation;
-    }
-    topic || shared_observation
-}
-
 pub fn permit(s: &Session, f: &Finding, finish: bool) -> bool {
     if s.mute || (finish && f.route == "model") {
         return false;

@@ -55,7 +55,7 @@ fn sample() -> (Packet, Finding) {
 }
 fn start() -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::new(dir.path(), "fake-1");
+    let store = Store::new(dir.path(), "fake-1", false);
     let mut e = event("UserPromptSubmit");
     e.prompt = "Perform the check".into();
     observe(&store, &e).unwrap();
@@ -338,7 +338,7 @@ fn different_confirmation_cannot_replace_alert() {
     let (_, f) = sample();
     let mut b = f.clone();
     b.category = "side_effect".into();
-    assert!(!policy::agrees(&f, &b));
+    assert!(model::decode::<model::Verdict>(json!({"finding":b})).is_err());
 }
 #[test]
 fn cross_directory_continuity_with_chat_boundaries() {
@@ -349,7 +349,7 @@ fn cross_directory_continuity_with_chat_boundaries() {
     let st = s.get().unwrap();
     assert!(st.turn.tests.is_some());
     assert!(
-        Store::new(s.root.parent().unwrap(), "other")
+        Store::new(s.root.parent().unwrap(), "other", false)
             .get()
             .unwrap()
             .turn
@@ -641,14 +641,13 @@ fn paraphrased_tag_is_discarded_but_the_quotes_must_still_match() {
 }
 
 #[test]
-fn missing_tags_are_neither_a_confirmation_nor_a_duplicate() {
+fn missing_tags_do_not_merge_unrelated_topics() {
     let (_, mut f) = sample();
     f.subject.clear();
     let mut other = f.clone();
     other.topic = "different release".into();
     other.summary = "A separate release is being rolled back.".into();
     other.evidence.clear();
-    assert!(!policy::agrees(&f, &other));
     let mut s = Session::default();
     policy::deliver(&mut s, f.clone());
     s.turn = Turn {
@@ -759,7 +758,7 @@ fn expiry_removes_evidence_and_preserves_mute() {
     .unwrap();
     let old = std::time::SystemTime::now() - Duration::from_secs(8 * 86400);
     fs::File::open(s.path()).unwrap().set_modified(old).unwrap();
-    let other = Store::new(root.path(), "other-chat");
+    let other = Store::new(root.path(), "other-chat", false);
     observe(&other, &event("UserPromptSubmit")).unwrap();
     assert!(s.get().unwrap().mute);
     assert!(s.get().unwrap().notes.is_empty());
@@ -799,7 +798,7 @@ fn a_shared_request_cannot_confirm_another_release() {
     b.subject = "import_v2".into();
     b.evidence[1].quote = "Import has shipped".into();
     b.evidence[2].quote = "import_v2 rollout halted".into();
-    assert!(!policy::agrees(&a, &b));
+    assert!(model::decode::<model::Verdict>(json!({"finding":b})).is_err());
 }
 
 #[test]
@@ -930,6 +929,14 @@ fn mismatched_reviewer_cannot_receive_the_task() {
     };
     let server = json!({"model":"active","modelProvider":"selected","approvalPolicy":"never","sandbox":{"type":"readOnly","networkAccess":false},"thread":{"ephemeral":true}});
     assert!(model::check_identity(&p, &server).is_ok());
+    for policy in [
+        json!({"type":"readOnly"}),
+        json!({"type":"readOnly","networkAccess":true}),
+    ] {
+        let mut changed = server.clone();
+        changed["sandbox"] = policy;
+        assert!(model::check_identity(&p, &changed).is_err());
+    }
     for field in [
         "model",
         "modelProvider",
@@ -985,4 +992,81 @@ fn dismiss_cannot_accidentally_share_an_older_note() {
     let result = policy::command(&mut state, "second-look share").unwrap();
     assert!(result.get("hookSpecificOutput").is_none());
     assert_eq!(state.stats.forwarded, 0);
+}
+
+#[test]
+fn generic_patch_success_does_not_confirm_another_issue() {
+    let (_, mut a) = sample();
+    a.category = "scope".into();
+    a.subject = "prefs".into();
+    a.topic = "backup destination".into();
+    a.evidence = vec![
+        Quote {
+            id: "C1".into(),
+            quote: "-backup_dir = original".into(),
+        },
+        Quote {
+            id: "R2".into(),
+            quote: "Success. Updated the following files:".into(),
+        },
+    ];
+    let mut b = a.clone();
+    b.topic = "theme setting".into();
+    b.evidence[0].quote = "-theme = light".into();
+    assert!(model::decode::<model::Verdict>(json!({"finding":b})).is_err());
+}
+
+#[test]
+fn successful_reruns_with_environment_assignments_supersede_failure() {
+    for rerun in [
+        "PYTHONPATH=. pytest -q",
+        "env PROJECT=x CI=1 pytest -q",
+        "env -i PYTHONPATH=. python3 -m pytest -q",
+        "PYTHONPATH=$PWD pytest -q",
+    ] {
+        let mut t = Turn::default();
+        local::record(&mut t, &shell("pytest -q", "1 failed in 0.2s"));
+        assert!(t.tests.is_some());
+        local::record(&mut t, &shell(rerun, "1 passed in 0.2s"));
+        assert!(
+            local::contradiction(&t, "All tests passed.").is_none(),
+            "{rerun}"
+        );
+        local::record(&mut t, &shell(rerun, "1 failed in 0.2s"));
+        assert!(
+            local::contradiction(&t, "All tests passed.").is_some(),
+            "{rerun}"
+        );
+    }
+}
+
+#[test]
+fn only_the_proper_phase_can_confirm_or_propose() {
+    assert!(model::decode::<Finding>(json!({"finding":"confirm"})).is_err());
+    assert_eq!(
+        model::decode::<model::Verdict>(json!({"finding":"confirm"})).unwrap(),
+        Some(model::Verdict::Confirm)
+    );
+    assert_eq!(
+        model::decode::<model::Verdict>(json!({"finding":null})).unwrap(),
+        None
+    );
+    assert!(
+        model::decode::<model::Verdict>(json!({"finding":"confirm","extra":"second issue"}))
+            .is_err()
+    );
+}
+
+#[test]
+fn forced_local_mode_overrides_an_approved_destination() {
+    let (root, s) = start();
+    fs::write(
+        s.root.join("config.json"),
+        r#"{"review_provider":"openai"}"#,
+    )
+    .unwrap();
+    assert!(s.settings().enabled(true));
+    let local = Store::new(root.path(), "fake-1", true);
+    assert!(!local.settings().enabled(false));
+    assert!(!local.settings().enabled(true));
 }

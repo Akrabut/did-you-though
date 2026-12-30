@@ -51,6 +51,25 @@ pub struct Usage {
 
 pub type Response = Result<Option<Finding>>;
 
+// Both phases use one wire schema to retain the reviewer prefix. The caller
+// selects the expected variant. A challenge can never supply a replacement note.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Confirm,
+    ConfirmUrgent,
+}
+
+pub(crate) fn decode<T: serde::de::DeserializeOwned>(obj: Value) -> Result<Option<T>> {
+    if obj
+        .as_object()
+        .is_none_or(|v| v.len() != 1 || !v.contains_key("finding"))
+    {
+        return Err("invalid response");
+    }
+    serde_json::from_value(obj["finding"].clone()).map_err(|_| "invalid response")
+}
+
 pub fn prompt(packet: &Packet, notes: &[Memo], focus: &str, final_check: bool) -> String {
     let history=notes.iter().take(10).map(|m|json!({"topic":m.topic,"subject":m.object,"route":m.route,"status":m.state,"point":m.summary})).collect::<Vec<_>>();
     // Put variable status and challenge text at the tail. Previous observations stay in order.
@@ -424,7 +443,11 @@ impl Reviewer {
         Ok(conn)
     }
 
-    pub fn request(&mut self, input: &str, usage: &mut Usage) -> Response {
+    pub fn request<T: serde::de::DeserializeOwned>(
+        &mut self,
+        input: &str,
+        usage: &mut Usage,
+    ) -> Result<Option<T>> {
         if self.deadline.saturating_duration_since(Instant::now()) < Duration::from_millis(800) {
             return Err("timeout");
         }
@@ -481,14 +504,7 @@ impl Reviewer {
                     }
                     let obj: Value = serde_json::from_str(&message.ok_or("missing answer")?)
                         .map_err(|_| "invalid response")?;
-                    if obj
-                        .as_object()
-                        .is_none_or(|v| v.len() != 1 || !v.contains_key("finding"))
-                    {
-                        return Err("invalid response");
-                    }
-                    return serde_json::from_value(obj["finding"].clone())
-                        .map_err(|_| "invalid response");
+                    return decode(obj);
                 }
                 "error" => return Err("review unavailable"),
                 _ => (),

@@ -1,6 +1,6 @@
 {
   "type":"object","additionalProperties":false,"required":["finding"],
-  "properties":{"finding":{"anyOf":[{"type":"null"},{
+  "properties":{"finding":{"anyOf":[{"type":"null"},{"type":"string","enum":["confirm","confirm_urgent"]},{
     "type":"object","additionalProperties":false,
     "required":["route","category","topic","subject","summary","urgent","evidence"],
     "properties":{

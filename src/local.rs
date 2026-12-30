@@ -10,11 +10,25 @@ pub fn read_only(text: &str) -> bool {
 }
 
 fn normalized_runner(cmd: &str) -> Option<&'static str> {
-    if cmd.contains(['|', ';', '&', '<', '>', '\n', '`', '$']) {
+    if cmd.contains(['|', ';', '&', '<', '>', '\n', '`']) || cmd.contains("$(") {
         return None;
     }
     let tokens = cmd.split_whitespace().collect::<Vec<_>>();
     let mut p = tokens.as_slice();
+    // Handle common rerun prefixes without searching arbitrary command arguments.
+    let assignment = |s: &str| rx!(r"^[A-Za-z_][A-Za-z0-9_]*=").is_match(s);
+    while p.first().is_some_and(|v| assignment(v)) {
+        p = &p[1..];
+    }
+    if p.first().and_then(|v| v.rsplit('/').next()) == Some("env") {
+        p = &p[1..];
+        while p
+            .first()
+            .is_some_and(|v| assignment(v) || matches!(*v, "-i" | "--ignore-environment" | "--"))
+        {
+            p = &p[1..];
+        }
+    }
     if matches!(p, ["uv" | "poetry", "run", ..]) {
         p = &p[2..]
     }

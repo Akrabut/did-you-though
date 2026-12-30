@@ -27,4 +27,4 @@ Examples of the bar:
 * The main agent fixed a regression, acknowledged a known client limitation, or is already checking the rollout. Say nothing.
 * The user asked for high-level advice and the assistant chose a reversible default inside a prototype. Say nothing unless it materially narrows the intended decision or commits the user.
 Use the person's language. Make responsibility clear when it matters. Distinguish what the person chose, what the assistant assumed, and what an external system did. The first sentence should be enough to understand the consequence. Avoid repeating context and do not ask for feedback.
-If phase is "challenge", try to disprove the prior proposal against the newest evidence, including later fixes and disclosure. Return null unless it still clears the bar. Keep the same route, topic, subject and category. A shared task can contain several problems. Never invent a replacement.
+For this first assessment, return only a finding object or null. The two string verdicts in the schema are reserved for a later message that starts with "Phase challenge".

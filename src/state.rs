@@ -121,6 +121,7 @@ impl Settings {
 pub struct Store {
     pub root: PathBuf,
     pub key: String,
+    force_local: bool,
 }
 
 fn private_file<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
@@ -139,10 +140,11 @@ fn private_file<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Re
 }
 
 impl Store {
-    pub fn new(home: &Path, session: &str) -> Self {
+    pub fn new(home: &Path, session: &str, force_local: bool) -> Self {
         Self {
             root: home.join("second-look"),
             key: hash(session),
+            force_local,
         }
     }
     pub fn settings(&self) -> Settings {
@@ -151,9 +153,7 @@ impl Store {
             local_only: true,
             ..Default::default()
         });
-        if cfg.review_provider.as_deref().is_none_or(str::is_empty)
-            || std::env::var_os("SECOND_LOOK_LOCAL_ONLY").is_some()
-        {
+        if cfg.review_provider.as_deref().is_none_or(str::is_empty) || self.force_local {
             cfg.local_only = true;
         }
         cfg
