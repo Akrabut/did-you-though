@@ -1,5 +1,6 @@
 """Exercise only generated fake tasks and hooks in a disposable account-free home."""
 
+import hashlib
 import http.server
 import json
 import os
@@ -422,16 +423,18 @@ trust_level = "trusted"
                             )
                 continue
             assert all(h["trustStatus"] == "trusted" for h in hooks), hooks[0]
-            th = p.request(
-                "thread/start",
-                {
-                    "cwd": str(cwd),
-                    "model": model,
-                    "modelProvider": "offline_fixture",
-                    "approvalPolicy": "never",
-                    "sandbox": "workspace-write",
-                },
-            )
+            options = {
+                "cwd": str(cwd),
+                "model": model,
+                "modelProvider": "offline_fixture",
+                "approvalPolicy": "never",
+                "sandbox": "workspace-write",
+            }
+            th = p.request("thread/start", options)
+            if route == "human":
+                # Keep another chat open in the same project when the warning arrives.
+                peer = p.request("thread/start", options)["thread"]["id"]
+                assert peer != th["thread"]["id"]
             Fake.thread = th["thread"]["id"]
             initial_turn = p.request(
                 "turn/start",
@@ -479,13 +482,16 @@ trust_level = "trusted"
             else:
                 assert not Fake.alerts
             if route == "human":
-                for action in ["why", "share", "known", "status", "off", "on"]:
+                for action in ["peer", "why", "share", "known", "status", "off", "on"]:
                     initial = Fake.count
+                    Fake.thread = peer if action == "peer" else th["thread"]["id"]
+                    command = "why" if action == "peer" else action
+                    start = len(Fake.runs)
                     p.request(
                         "turn/start",
                         {
-                            "threadId": th["thread"]["id"],
-                            "input": [{"type": "text", "text": "second-look " + action}],
+                            "threadId": Fake.thread,
+                            "input": [{"type": "text", "text": "second-look " + command}],
                         },
                     )
                     for _ in range(300):
@@ -498,12 +504,11 @@ trust_level = "trusted"
                         Fake.count - initial,
                         r.get("params", {}).get("turn", {}).get("status"),
                     )
+                    messages = [entry["text"] for run in Fake.runs[start:] for entry in run["entries"]]
+                    if action == "peer":
+                        assert messages == ["Second Look · No current human note in this thread."]
                     if action == "why":
-                        assert any(
-                            "Keep the backup directory." in entry["text"]
-                            for run in Fake.runs
-                            for entry in run["entries"]
-                        )
+                        assert any("Keep the backup directory." in text for text in messages)
                     if action == "share":
                         assert Fake.forwarded and Fake.count == initial + 1
                         expected_replies.append(r["params"]["turn"]["id"])
@@ -512,7 +517,8 @@ trust_level = "trusted"
 
         finally:
             p.close()
-    state = json.loads(next((home / "second-look").glob("thread-*.json")).read_text())
+    key = hashlib.sha256(th["thread"]["id"].encode()).hexdigest()[:24]
+    state = json.loads((home / "second-look" / f"thread-{key}.json").read_text())
     print("warnings", Fake.alerts, "shared", Fake.forwarded, "calls", Fake.side)
     server.shutdown()
     server.server_close()
