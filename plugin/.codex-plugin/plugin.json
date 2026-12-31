@@ -1,11 +1,11 @@
 {
   "name": "did-you-though",
-  "version": "0.5.0",
-  "description": "Catch claims that disagree with test results, PR status or your instructions. Optional model review can flag missed requirements while Codex is still working.",
+  "version": "0.5.1",
+  "description": "For when “done” sounds suspiciously confident. Checks test results, PRs and read-only requests locally. Optional model review can spot gaps like a canary that served zero searches.",
   "hooks": "./hooks/hooks.json",
   "interface": {
     "displayName": "Did You Though?",
-    "shortDescription": "Check Codex’s claims against the evidence",
+    "shortDescription": "A second opinion on “done.”",
     "category": "Productivity",
     "capabilities": ["Hooks"]
   }

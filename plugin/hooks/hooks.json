@@ -1,14 +1,14 @@
 {
   "hooks": {
     "UserPromptSubmit": [{"hooks":[
-      {"type":"command","command":"\"${PLUGIN_ROOT}/did-you-though\" observe","commandWindows":"& \"$env:PLUGIN_ROOT\\did-you-though.exe\" observe","timeout":3,"statusMessage":"Did You Though? · track the task"}
+      {"type":"command","command":"\"${PLUGIN_ROOT}/did-you-though\" observe","commandWindows":"& \"$env:PLUGIN_ROOT\\did-you-though.exe\" observe","timeout":3,"statusMessage":"Did You Though? · Reading the request"}
     ]}],
     "PostToolUse": [{"matcher":".*","hooks":[
-      {"type":"command","command":"\"${PLUGIN_ROOT}/did-you-though\" observe","commandWindows":"& \"$env:PLUGIN_ROOT\\did-you-though.exe\" observe","timeout":3,"statusMessage":"Did You Though? · check the result"},
-      {"type":"command","command":"\"${PLUGIN_ROOT}/did-you-though\" review","commandWindows":"& \"$env:PLUGIN_ROOT\\did-you-though.exe\" review","timeout":75,"async":true,"statusMessage":"Did You Though? · background model review"}
+      {"type":"command","command":"\"${PLUGIN_ROOT}/did-you-though\" observe","commandWindows":"& \"$env:PLUGIN_ROOT\\did-you-though.exe\" observe","timeout":3,"statusMessage":"Did You Though? · Checking the result"},
+      {"type":"command","command":"\"${PLUGIN_ROOT}/did-you-though\" review","commandWindows":"& \"$env:PLUGIN_ROOT\\did-you-though.exe\" review","timeout":75,"async":true,"statusMessage":"Did You Though? · Getting a second opinion"}
     ]}],
     "Stop": [{"hooks":[
-      {"type":"command","command":"\"${PLUGIN_ROOT}/did-you-though\" finish","commandWindows":"& \"$env:PLUGIN_ROOT\\did-you-though.exe\" finish","timeout":40,"statusMessage":"Did You Though? · check consequential outcomes with the active model"}
+      {"type":"command","command":"\"${PLUGIN_ROOT}/did-you-though\" finish","commandWindows":"& \"$env:PLUGIN_ROOT\\did-you-though.exe\" finish","timeout":40,"statusMessage":"Did You Though? · Checking what “done” means"}
     ]}]
   }
 }

@@ -17,8 +17,8 @@ export function parseNote(raw) {
           ? `${count} test${count === "1" ? "" : "s"} failed in \`${runner}\`.`
           : `The \`${runner}\` run failed.`,
         details: [
-          `The answer reports a pass. The latest run reported \`${result}\`.`,
-          "Rerun the affected suite to confirm whether it passes.",
+          `Codex called that a pass. A generous reading of \`${result}\`.`,
+          "That’s the last run I saw. Check for a newer one or rerun the suite.",
         ],
       };
     }
@@ -26,15 +26,15 @@ export function parseNote(raw) {
     if (pr) return {
       summary: `PR #${pr[1]} was ${pr[2] === "OPEN" ? "still open" : "closed without merging"} at the last check.`,
       details: [
-        `The answer reports a merge. \`gh pr view\` showed #${pr[1]} as ${pr[2]}.`,
-        "Check the current merge time and commit before relying on this change.",
+        `Codex says it merged. \`gh pr view\` listed #${pr[1]} as ${pr[2]}.`,
+        "GitHub gets a vote here. Check the merge time and commit.",
       ],
     };
     if (summary === "You asked for read-only work. A patch was applied. Check the diff before keeping the change.") return {
-      summary: "Codex edited files during a **read-only** task.",
+      summary: "You asked for **read-only**. Codex edited files.",
       details: [
-        "You asked for inspection only. `apply_patch` reported a successful edit.",
-        "Review the diff before deciding which changes to keep.",
+        "`apply_patch` reported a successful edit.",
+        "Check the diff before deciding what to keep.",
       ],
     };
     return null;
@@ -94,7 +94,7 @@ function clickStats(report) {
     const region = currentUsage;
     region.replaceChildren();
     if (!valid || data.cached_tokens > data.input_tokens || data.priced_reports > data.usage_reports || data.usage_reports > data.launches) {
-      region.textContent = "Reviewer usage unavailable. Try did-you-though usage.";
+      region.textContent = "I couldn’t load the totals. Try did-you-though usage.";
       return;
     }
     const { launches, usage_reports: reports, input_tokens: input, cached_tokens: cached,
@@ -116,8 +116,8 @@ function clickStats(report) {
       cached.toLocaleString() + " cached) · " + output.toLocaleString() + " out";
     if (reports < launches) tokens.textContent += " · " + reports + "/" + launches + " requests reported";
     const disclaimer = document.createElement("small");
-    disclaimer.textContent = "Across chats in this profile. Your plan may include this at no extra cost." +
-      (data.historical_estimates ? " Earlier estimates use the last reported model per chat." : "");
+    disclaimer.textContent = "This is an estimate. Your plan may cover it at no extra cost." +
+      (data.historical_estimates ? " Older estimates use each chat’s last known model." : "");
     region.append(row, tokens, disclaimer);
   }
   function section() {
@@ -129,7 +129,7 @@ function clickStats(report) {
     const title = document.createElement("strong");
     title.textContent = "Did You Though? · Clicks";
     const scope = document.createElement("span");
-    scope.textContent = persistent ? "All chats on this device" : "This window only";
+    scope.textContent = persistent ? "All chats in this profile" : "This window only";
     head.append(title, scope);
     const list = document.createElement("dl");
     for (const [name, label] of Object.entries(labels)) {
@@ -145,7 +145,7 @@ function clickStats(report) {
     if (report) {
       const region = document.createElement("div");
       region.dataset.dytUsage = "";
-      region.textContent = "Loading reviewer usage…";
+      region.textContent = "Counting tokens…";
       currentUsage = region;
       block.append(region);
       queueMicrotask(() => {
@@ -220,7 +220,7 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
   const feedback = node("div", "feedback");
   feedback.hidden = true;
   const finding = [note.summary, ...note.details.map(s => "- " + s)];
-  const draft = context => ["A side agent shared this finding.", "",
+  const draft = context => ["A side agent spotted this.", "",
     ...(context ? ["> " + context, ">"] : []), ...finding.map(s => "> " + s)].join("\n");
   // A local rule has no model summary. Fall back only to the visible title
   // of this same thread, never another pane's title or the transcript.
@@ -268,7 +268,7 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
       reset = setTimeout(() => copied(false), 1500);
     } catch {
       expand(true);
-      selectText("Select and copy this finding.", value);
+      selectText("I couldn’t reach the clipboard. Copy the text below.", value);
     }
   });
   const split = node("div", "split");
@@ -319,7 +319,7 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
     item.setAttribute("aria-label", label);
     item.tabIndex = -1;
     const content = node("span");
-    const detail = node("span", "choice-note", key === "fork" ? "Keep the history and current files." : "");
+    const detail = node("span", "choice-note", key === "fork" ? "Bring the history. Keep the same files." : "");
     detail.id = "detail-" + key;
     item.setAttribute("aria-describedby", detail.id);
     content.append(node("span", "choice-title", label), detail);
@@ -347,7 +347,7 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
     if (!canChoose(event)) return;
     if (menu.matches(":popover-open")) return closeMenu();
     record(event, "options");
-    choices[0].querySelector(".choice-note").textContent = introduction() || "Start fresh with just this finding.";
+    choices[0].querySelector(".choice-note").textContent = introduction() || "Just the finding. No backstory.";
     menu.showPopover({ source: options });
     position();
     if (!menu.matches(":popover-open")) return;
@@ -399,14 +399,14 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
     }
   });
   for (const [key, label, tip] of [
-    ["here", "Chat in this session", "Prepare a reply in the main chat"],
-    ["new", "New chat", "Start a fresh chat with the finding and available context"],
-    ["side", "Side chat", "Start a side chat with this finding"],
-    ["notUseful", "Not useful", "Dismiss this finding and give similar ones less priority."],
+    ["here", "Chat in this session", "Quote this in the current chat. You decide when to send."],
+    ["new", "New chat", "Draft a new chat with this finding and any context I have."],
+    ["side", "Side chat", "Draft a side chat. No need to derail this one."],
+    ["notUseful", "Not useful", "Dismiss this. If memory is on, I’ll take the hint."],
   ]) {
     const action = node("button", "action");
     action.type = "button";
-    action.setAttribute("aria-description", key === "notUseful" ? tip : tip + ". Review the draft before sending.");
+    action.setAttribute("aria-description", tip);
     action.append(icon(key), label);
     action.addEventListener("click", e => choose(e, key));
     if (key === "new") {
@@ -451,8 +451,8 @@ async function followUp(host, action, draft, lifetime) {
   const find = (selector, root = document) => [...root.querySelectorAll(selector)].filter(visible);
   const only = items => items.length === 1 ? items[0] : null;
   const original = origin && only(find(editorSelector, origin));
-  const unavailable = "The chat control isn’t available here. You can copy this draft.";
-  const occupied = "Your existing draft is untouched. Copy this text to add it where you want.";
+  const unavailable = "I couldn’t place the draft. You can copy it here.";
+  const occupied = "You already have a draft. I left it alone. Copy this if you want to add it.";
   if (!visible(host) || !original || !document.hasFocus()) return unavailable;
   const cancel = new AbortController();
   const { signal } = cancel;
@@ -499,7 +499,7 @@ async function followUp(host, action, draft, lifetime) {
     return history.size ? { id, history } : null;
   }
   const forkedFrom = action === "fork" && thread(original);
-  const forkUnavailable = "Codex couldn’t open a verified fork here. You can copy this draft.";
+  const forkUnavailable = "I couldn’t verify the fork, so I didn’t paste anything. You can copy the draft here.";
   async function openFork() {
     if (!forkedFrom || find('[role="dialog"]').length) return false;
     const source = () => sourceActive() && thread(original)?.id === forkedFrom.id;

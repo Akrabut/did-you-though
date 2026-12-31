@@ -135,9 +135,9 @@ impl Usage {
             }
             parts.push(api);
             if self.historical_estimates > 0 {
-                parts.push("Earlier estimates use the last reported model per chat.".into());
+                parts.push("Older estimates use each chat’s last known model.".into());
             }
-            parts.push("Your plan may include this at no extra cost.".into());
+            parts.push("Your plan may cover this at no extra cost.".into());
         }
         parts.join(" · ")
     }

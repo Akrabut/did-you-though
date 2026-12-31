@@ -882,6 +882,25 @@ fn refuse_foreign_paths_even_with_matching_id() {
 }
 
 #[test]
+fn chat_status_explains_the_outcome_without_changing_the_record() {
+    let mut s = Session::default();
+    for (outcome, words) in [
+        ("", "No model review yet."),
+        ("model", "quiet reminder"),
+        ("stale", "chat moved on"),
+        ("human", "left you a note"),
+        ("timeout", "ran out of time"),
+        ("unsupported evidence", "unsupported evidence"),
+    ] {
+        s.stats.last_outcome = outcome.into();
+        let result = policy::command(&mut s, "did-you-though status").unwrap();
+        assert!(result["systemMessage"].as_str().unwrap().contains(words));
+        assert_eq!(s.stats.last_outcome, outcome);
+        assert_eq!(result["continue"], false);
+    }
+}
+
+#[test]
 fn local_status_and_shortcuts_leave_ordinary_work_alone() {
     let (_temp, s) = start();
     for key in [

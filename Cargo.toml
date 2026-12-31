@@ -1,12 +1,12 @@
 [package]
 name = "did-you-though"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.91"
 publish = false
 license = "MIT"
 repository = "https://github.com/Akrabut/did-you-though"
-description = "Independent, evidence-based review for Codex conversations"
+description = "Checks what Codex said against what the tools actually reported."
 
 [dependencies]
 libc = "0.2"

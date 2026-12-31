@@ -95,14 +95,14 @@ fn observe(store: &Store, e: &Event) -> io::Result<Value> {
                     s.turn.done = true;
                     s.turn.lease.clear();
                     let totals = store.usage().map(|u| u.summary()).unwrap_or_else(|_| "Usage unavailable".into());
-                    return json!({"continue":false,"systemMessage":format!("Did You Though? · All chats on this device\n{totals}")});
+                    return json!({"continue":false,"systemMessage":format!("Did You Though? · All chats in this profile\n{totals}")});
                 }
                 if let Some(result) = policy::command(s, &e.prompt) {
                     s.turn.done = true;
                     s.turn.lease.clear();
                     if e.prompt.trim()=="did-you-though status" {
                         let settings=store.settings();
-                        let mode=if s.mute {"Muted for this thread.".to_owned()}
+                        let mode=if s.mute {"Muted in this chat.".to_owned()}
                             else if settings.local_only {"Local checks only.".to_owned()}
                             else if settings.skip_background_review && settings.skip_final_review {"Model reviews disabled.".to_owned()}
                             else {format!("Model reviews enabled at {} effort.",model::ReviewKind::Suggestion.effort())};

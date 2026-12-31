@@ -24,4 +24,4 @@ if ($LASTEXITCODE -ne 0 -or $null -eq $mode.stats) { throw 'The native plugin di
 if ($LASTEXITCODE -ne 0) { throw 'Could not register the local marketplace.' }
 & $cli.Source plugin add 'did-you-though@did-you-though-local'
 if ($LASTEXITCODE -ne 0) { throw 'Could not install the plugin.' }
-Write-Output 'Start a new Codex session, review the four hooks, then submit did-you-though status.'
+Write-Output 'Start a fresh Codex chat, review the four hooks and send did-you-though status.'

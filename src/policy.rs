@@ -326,22 +326,27 @@ pub fn command(s: &mut Session, text: &str) -> Option<Value> {
         "off" | "on" => {
             s.mute = action == "off";
             return Some(reply(if s.mute {
-                "Muted for this thread."
+                "I’ll stay quiet in this chat."
             } else {
-                "Active for this thread."
+                "Back on duty in this chat."
             }));
         }
         "status" => {
+            let last = match s.stats.last_outcome.as_str() {
+                "" => "No model review yet.",
+                "human" => "I left you a note.",
+                "model" => "I gave Codex a quiet reminder.",
+                "clear" => "Nothing to flag.",
+                "stale" => "The chat moved on before I finished.",
+                "suppressed" => "I held back a finding.",
+                "timeout" => "I ran out of time.",
+                reason => reason,
+            };
             return Some(reply(&format!(
-                "Human notes {} · Model reminders {} · Review requests {} · Latest outcome {}.\n{}",
+                "Warnings for you {} · Quiet reminders to Codex {} · Review requests {}\nLast model check · {last}\n{}",
                 s.stats.human,
                 s.stats.model,
                 s.stats.usage.launches,
-                if s.stats.last_outcome.is_empty() {
-                    "none"
-                } else {
-                    &s.stats.last_outcome
-                },
                 s.stats.usage.summary()
             )));
         }
@@ -354,7 +359,7 @@ pub fn command(s: &mut Session, text: &str) -> Option<Value> {
         .find(|n| n.route == "human")
         .filter(|n| !matches!(n.state.as_str(), "dismissed" | "known"))
     else {
-        return Some(reply("No current human note in this thread."));
+        return Some(reply("No open finding in this chat."));
     };
     Some(match action {
         "why" => {
@@ -374,7 +379,7 @@ pub fn command(s: &mut Session, text: &str) -> Option<Value> {
                 ));
             }
             lines.push(
-                "Reply with did-you-though share, did-you-though known or did-you-though dismiss."
+                "To ask Codex to check this, send did-you-though share. You can also use did-you-though known or did-you-though dismiss."
                     .into(),
             );
             reply(&lines.join("\n"))
@@ -396,7 +401,7 @@ pub fn command(s: &mut Session, text: &str) -> Option<Value> {
         "known" => {
             note.state = "known".into();
             s.dismissals += 1;
-            reply("I’ll skip this topic in this thread.")
+            reply("Got it. I’ll leave this topic alone in this chat.")
         }
         _ => {
             note.state = "dismissed".into();

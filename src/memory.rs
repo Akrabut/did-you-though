@@ -122,7 +122,7 @@ impl Memory {
             self.priorities.remove(index);
         }
     }
-    fn label(&self, day: u64, include_weak: bool) -> String {
+    fn label(&self, day: u64, for_user: bool) -> String {
         self.priorities
             .iter()
             .filter_map(|e| {
@@ -130,11 +130,24 @@ impl Memory {
                 let strength = match score {
                     2.. => "more",
                     ..=-2 => "less",
-                    1 if include_weak => "tentatively more",
-                    -1 if include_weak => "tentatively less",
+                    1 if for_user => "maybe more",
+                    -1 if for_user => "maybe less",
                     _ => return None,
                 };
-                Some(format!("{strength} {}", e.topic))
+                if !for_user {
+                    return Some(format!("{strength} {}", e.topic));
+                }
+                let topic = match e.topic.as_str() {
+                    "scope" => "missed requirements",
+                    "verification" => "unverified claims",
+                    "release" => "releases and rollouts",
+                    "decision" => "decisions made for you",
+                    "architecture" => "design choices",
+                    "side_effect" => "unintended changes",
+                    "assumption" => "assumptions",
+                    _ => return None,
+                };
+                Some(format!("{strength} attention to {topic}"))
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -235,7 +248,7 @@ pub fn observe(store: &Store, session: &mut Session, text: &str) -> Option<Strin
         },
         Err(_) => {
             return command
-                .map(|_| "Could not read local preferences. No preferences applied.".into());
+                .map(|_| "I couldn’t read your preferences, so I didn’t use them.".into());
         }
     };
     let original = memory.clone();
@@ -275,17 +288,17 @@ pub fn observe(store: &Store, session: &mut Session, text: &str) -> Option<Strin
     if (memory != original || matches!(command, Some("off" | "clear")))
         && memory.save(store).is_err()
     {
-        return command.map(|_| "Could not save local preferences.".into());
+        return command.map(|_| "I couldn’t save that change to your preferences.".into());
     }
     command.map(|_| {
         if memory.disabled {
-            "Preference memory is off and empty.".to_owned()
+            "Memory is off. No review preferences saved.".to_owned()
         } else if memory.priorities.is_empty() {
-            "Preference memory is on and empty.".to_owned()
+            "Memory is on and empty. I’m reserving judgment.".to_owned()
         } else {
             format!(
-                "Local preferences · {}. Weak signals need confirmation. Memory checks {} · {}/{} suggestions.",
-                memory.label(day, true),memory.checks,memory.shown.min(AUDIT_EVERY),AUDIT_EVERY
+                "Your preferences · {}.\nMemory checks {} · {}/{} suggestions since the last reset.",
+                memory.label(day, true), memory.checks, memory.shown.min(AUDIT_EVERY), AUDIT_EVERY
             )
         }
     })
@@ -735,7 +748,10 @@ mod tests {
             "Always flag mismatches in the release for Customer Alice.",
         );
         assert_eq!(hint(&st), "more release");
-        assert!(prompt(&st, "did-you-though memory").contains("more release"));
+        assert!(
+            prompt(&st, "did-you-though memory")
+                .contains("more attention to releases and rollouts")
+        );
         let file = st.root.join("memory.json");
         assert!(!fs::read_to_string(&file).unwrap().contains("Alice"));
         assert!(prompt(&st, "did-you-though memory off").contains("off"));

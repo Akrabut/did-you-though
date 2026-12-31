@@ -567,7 +567,7 @@ trust_level = "trusted"
                     )
                     messages = [entry["text"] for run in Fake.runs[start:] for entry in run["entries"]]
                     if action == "peer":
-                        assert messages == ["Did You Though? · No current human note in this thread."]
+                        assert messages == ["Did You Though? · No open finding in this chat."]
                     if action == "why":
                         assert any("Keep the backup directory." in text for text in messages)
                     if action == "status":

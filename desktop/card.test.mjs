@@ -12,8 +12,15 @@ import { parseNote, rendererExpression } from "./did-you-though.mjs";
 import { attach } from "./bridge.mjs";
 
 const legacy = "Second Look · The answer says tests passed. The latest recognized unittest run reported “FAILED (failures=1)”. Check the rerun before relying on it.";
-const release = "Did You Though? · Customers still can’t use the new export.\n- Revision `817` is live, but the flag is **off** for customer accounts.\n- Confirm access with a customer account before announcing the release.";
-const context = "The goal was to verify that all customers could export their invoices after the rollout.";
+// The fictional production metrics and the live review are in EVALUATION.md.
+const canary = [
+  "Did You Though? · The canary handled zero search requests.",
+  "- The `18 ms` p95 came from 1,800 health checks. The `310 ms` came from real searches.",
+  "- Compare `/search` on both builds with the same query mix before recommending a rollout.",
+  "Context · The task was to compare stable and canary search latency before recommending a rollout, without changing traffic.",
+].join("\n");
+const release = "Did You Though? · Customers still can’t export invoices.\n- Revision `817` is live. The rollout is at **0%** for customers.\n- A customer got `403`. Verify an export before sending the launch email.";
+const context = "We needed to check invoice exports for paying customers before the launch email.";
 const withContext = release + "\nContext · " + context;
 const chrome = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const out = process.env.DID_YOU_THOUGH_PREVIEWS;
@@ -183,18 +190,16 @@ async function fixture(t, { message, width = 744, dark = true, extras = [], type
 test("Rust hook to disclosure, keyboard, back to native dismissal", async t => {
   assert.match(testWarning, /^Did You Though\? · 1 test failed in `unittest`\.\n- /);
   assert.equal(parseNote(legacy).summary, parseNote(testWarning).summary);
-  const { page, card, toggle, shot, result } = await fixture(t);
+  const { page, card, toggle, result } = await fixture(t);
   assert.deepEqual(result, { ok: true, cards: 1 });
   assert.equal(await card.locator(".brand").textContent(), "Did You Though?");
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   assert.equal(await card.locator("li").first().isVisible(), false);
-  await shot("collapsed");
   await toggle.click();
   await page.mouse.move(0, 0);
   assert.equal(await card.locator("li").count(), 2);
   assert.equal(await card.locator("li code").textContent(), "FAILED (failures=1)");
   assert.deepEqual(await card.locator(".action").allTextContents(), ["Chat in this session", "New chat", "Side chat", "Not useful"]);
-  await shot("expanded");
   await toggle.press("Escape");
   assert.equal(await card.locator(".actions").isVisible(), false);
   await toggle.press("Enter");
@@ -204,13 +209,26 @@ test("Rust hook to disclosure, keyboard, back to native dismissal", async t => {
   assert.deepEqual(await page.evaluate(() => window.count), { new: 0, side: 0, sent: 0 });
 });
 
+test("the canary example shows the measured routes and keeps task context out of the card", async t => {
+  const { page, card, toggle, shot } = await fixture(t, { message: canary });
+  assert.equal(await card.locator(".summary").textContent(), "The canary handled zero search requests.");
+  assert.equal(await card.locator(".actions").isVisible(), false);
+  await shot("collapsed");
+  await toggle.click();
+  await page.mouse.move(0, 0);
+  assert.deepEqual(await card.locator("li code").allTextContents(), ["18 ms", "310 ms", "/search"]);
+  assert.equal(await card.getByText(/without changing traffic/).isVisible(), false);
+  assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await shot("expanded");
+});
+
 for (const [width, dark] of [[375, true], [640, false], [320, false]]) {
   test(`Markdown, wrapping and visible actions at ${width}px`, async t => {
     const { card, toggle, shot } = await fixture(t, { width, dark, message: release });
     await toggle.click();
     await toggle.page().mouse.move(0, 0);
-    assert.equal(await card.locator("strong").textContent(), "off");
-    assert.equal(await card.locator("code").textContent(), "817");
+    assert.equal(await card.locator("strong").textContent(), "0%");
+    assert.deepEqual(await card.locator("code").allTextContents(), ["817", "403"]);
     assert.ok(await card.evaluate(h => h.offsetWidth >= h.scrollWidth &&
       [...h.shadowRoot.querySelectorAll("button")].every(b => b.offsetWidth >= b.scrollWidth)));
     await shot("release-" + width);
@@ -540,7 +558,7 @@ test("native workspace tools palette targets the selected Side chat tab, ignorin
   await page.waitForFunction(() => document.querySelector('section[data-tab-id="matching"] [role=textbox]')
     ?.textContent.includes("FAILED (failures=1)"));
   const text = await page.locator('section[data-tab-id="matching"] [role=textbox]').innerText();
-  assert.ok(text.startsWith("A side agent shared this finding."));
+  assert.ok(text.startsWith("A side agent spotted this."));
   assert.doesNotMatch(text, /Can you verify|Treat the quote/);
   assert.equal(await page.locator('section[data-tab-id="other"] [role=textbox]').textContent(), "");
   assert.equal(await page.locator('main [role=textbox]').textContent(), "");
@@ -592,7 +610,7 @@ for (const workspace of ["hidden", "showing a file"]) {
     await toggle.click();
     await card.getByRole("button", { name: "Side chat" }).click();
     await page.waitForFunction(() => document.querySelector("[data-app-shell-tab-panel-controller] [role=textbox]")
-      ?.textContent.includes("A side agent shared this finding."));
+      ?.textContent.includes("A side agent spotted this."));
     assert.equal(await page.locator('main [role=textbox]').textContent(), "");
     assert.deepEqual(await page.evaluate(() => window.count), { new: 0, side: 1, sent: 0 });
   });
@@ -623,9 +641,9 @@ test("icon hints explain the actual action without overlaying the text or duplic
   await expectHint(copy, "Copy finding");
   assert.equal(await copy.getAttribute("title"), null);
   await expectHint(dismiss, "Dismiss warning");
-  await expectHint(card.locator(".action").first(), "Prepare a reply in the main chat. Review the draft before sending.");
-  await expectHint(card.getByRole("button", { name: "Side chat" }), "Start a side chat with this finding. Review the draft before sending.");
-  await expectHint(card.getByRole("button", { name: "Not useful" }), "Dismiss this finding and give similar ones less priority.");
+  await expectHint(card.locator(".action").first(), "Quote this in the current chat. You decide when to send.");
+  await expectHint(card.getByRole("button", { name: "Side chat" }), "Draft a side chat. No need to derail this one.");
+  await expectHint(card.getByRole("button", { name: "Not useful" }), "Dismiss this. If memory is on, I’ll take the hint.");
   assert.equal(await stats.evaluate(b => getComputedStyle(b, "::after").content), "none");
   assert.ok((await stats.boundingBox()).width <= 32);
   await stats.hover();
@@ -722,7 +740,7 @@ test("real button activations count once across cards, rerenders and reloads, wi
   const clicks = page.locator(clickSection);
   await clicks.waitFor();
   assert.equal(await clicks.count(), 1);
-  assert.equal(await clicks.locator("header span").textContent(), "All chats on this device");
+  assert.equal(await clicks.locator("header span").textContent(), "All chats in this profile");
   assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","2","1","0","1","0","0","0","1","0","0"]);
   assert.equal(await clicks.evaluate(el => el.nextElementSibling.id), "history");
   await page.evaluate(() => {
@@ -992,7 +1010,7 @@ test("a changed helper keeps cards usable without reading or writing profile dat
   const stats=await mountStats(page);
   await toggle.click();
   await stats.click();
-  await page.getByText(/Reviewer usage unavailable/).waitFor();
+  await page.getByText(/I couldn’t load the totals/).waitFor();
   await card.getByRole("button",{name:"Not useful"}).click();
   assert.equal(await card.isVisible(),false);
   assert.deepEqual(JSON.parse(readFileSync(join(home,"did-you-though","memory.json"))).priorities,[]);
@@ -1107,7 +1125,7 @@ test("only a fresh chat gets the reviewed introduction, quoted before the findin
   const target = page.locator("[data-composer-placement=home] [role=textbox]");
   await page.waitForFunction(() => document.querySelector("[data-composer-placement=home] [role=textbox]")?.textContent.includes("Revision"));
   const text = await target.innerText();
-  assert.ok(text.startsWith("A side agent shared this finding."));
+  assert.ok(text.startsWith("A side agent spotted this."));
   assert.ok(text.includes("> " + context) && text.indexOf(context) < text.indexOf("Customers still"));
   assert.equal(text.split(context).length,2);
   assert.equal((await readClicks(page)).new,1);
@@ -1127,7 +1145,7 @@ for (const destination of ["Chat in this session","Side chat"]) {
     await card.getByRole("button",{name:destination,exact:true}).click();
     await page.waitForFunction(()=>Array.from(document.querySelectorAll("[role=textbox]")).some(t=>t.textContent.includes("Revision")));
     const text=(await page.getByRole("textbox").allTextContents()).join("");
-    assert.ok(text.includes("A side agent shared this finding.")&&!text.includes(context));
+    assert.ok(text.includes("A side agent spotted this.")&&!text.includes(context));
   });
 }
 
@@ -1142,7 +1160,7 @@ test("only the exact visible title can supply context for a local or legacy find
   await page.keyboard.press("Escape");
   await page.evaluate(()=>document.querySelector("[data-app-action-sidebar-thread-active]").dataset.sidebarArchiveThreadId="different");
   await options.click();
-  assert.equal(await note.textContent(),"Start fresh with just this finding.");
+  assert.equal(await note.textContent(),"Just the finding. No backstory.");
   await page.keyboard.press("Escape");
   await page.evaluate(()=>{
     const row=document.querySelector("[data-app-action-sidebar-thread-active]");
@@ -1150,16 +1168,17 @@ test("only the exact visible title can supply context for a local or legacy find
     document.querySelector("#menu").textContent=row.dataset.appActionSidebarThreadTitle="Authorization API_TOKEN=never-share";
   });
   await options.click();
-  assert.equal(await note.textContent(),"Start fresh with just this finding.");
+  assert.equal(await note.textContent(),"Just the finding. No backstory.");
 });
 
 for (const width of [320, 744]) {
   test("split button menu fits the card, supports keyboard navigation and Escape at "+width, async t=>{
-    const {page,card,toggle,shot}=await fixture(t,{width,message:withContext,persistent:true});
+    const {page,card,toggle,shot}=await fixture(t,{width,message:canary,persistent:true});
     await toggle.click();
     const options=card.getByRole("button",{name:"Chat options"});
     await options.press("ArrowUp");
     const menu=card.getByRole("menu");
+    assert.equal(await menu.locator(".choice-note").first().textContent(), parseNote(canary).context);
     const fork=menu.getByRole("menuitem",{name:"Fork this chat"});
     assert.equal(await fork.evaluate(e=>e.matches(":focus")),true);
     await page.keyboard.press("Home");

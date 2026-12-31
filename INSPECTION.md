@@ -1,4 +1,8 @@
-# Design and configuration
+# How Did You Though? decides to interrupt
+
+A failed build while Codex is fixing the build is a fairly normal afternoon. A failed build followed by “ready to ship” is worth a word.
+
+Most of the work here goes into telling those two situations apart. The [local checks](src/local.rs) compare a few specific claims against tool results. The optional [model reviewer](src/judge.md) can catch subtler mistakes, like measuring the speed of a [search index that handled zero searches](EVALUATION.md#live-handoff-check).
 
 ## What informed this design
 
@@ -6,20 +10,20 @@
 
 The original comparison used the signed macOS [Claude Code 2.1.358 distribution](https://github.com/anthropics/claude-code/releases/tag/v2.1.358), its built-in plugin inventory, the published documentation and the [extension API at that tag](https://github.com/anthropics/claude-code/blob/ff48a07d3757af172f872b73df0d97143f0330d9/mods/types/claude-code.d.ts#L3685-L3717). The built-in reviewer’s implementation is absent from [the published mods](https://github.com/anthropics/claude-code/tree/ff48a07d3757af172f872b73df0d97143f0330d9/mods). Its exact prompt and internal thresholds are unknown.
 
-Three [changes](https://github.com/anthropics/claude-code/blob/ff48a07d3757af172f872b73df0d97143f0330d9/CHANGELOG.md) informed our choices. Version 2.1.333 revisited topic suppression across sessions. Version 2.1.340 cut back on dismissal questionnaires. Version 2.1.341 reduced the frequency of notes.
+Three entries in the [changelog](https://github.com/anthropics/claude-code/blob/ff48a07d3757af172f872b73df0d97143f0330d9/CHANGELOG.md) stood out. Version 2.1.333 revisited how topics get suppressed across sessions. Version 2.1.340 cut back on dismissal questionnaires. Version 2.1.341 reduced the frequency of notes. Asking someone to explain why they’d like fewer interruptions does seem a bit rich.
 
 | Decision | Did You Though? |
 | --- | --- |
-| Who gets a note? | The human gets consequential unresolved findings. Codex can receive a separate quiet hint while it can still fix a gap. |
-| What counts as a repeat? | Compare topic, subject, category and wording within a chat. Separate chats have independent history. A different urgent consequence with fresh result evidence can surface on a previously discussed object. |
-| What does feedback cost? | No questionnaire. `did-you-though why` labels evidence by role. `known` and `dismiss` affect future interruptions. A mute survives note expiry. Full commands avoid consuming ordinary numeric replies. |
-| When is a warning warranted? | One useful observation, grounded in distinct records. Recheck the newest evidence before interrupting. A corrected outcome or explicit acceptance usually ends the matter. |
+| Who gets a note? | If Codex can still check something itself, it can get a quiet reminder. If the answer could mislead you about a decision that still matters, you get the warning. |
+| Haven’t I seen this already? | The plugin compares the topic, subject, category and wording within each chat. Fresh evidence of a different urgent consequence can justify another warning about the same thing. |
+| What if I’ve heard enough? | `known` mutes a topic. Repeated dismissals slow things down. A chat stays muted after old notes expire. Commands use the full plugin name so a reply like `1` still goes to Codex. |
+| Why believe it? | Ask `did-you-though why` for the excerpts and who said what. A model warning needs distinct sources and a second pass. A correction or a tradeoff you already accepted usually ends the matter. |
 
 The [community Codex port](https://github.com/iliaal/codex-you-should-know/tree/dbbe3c3ec96b54630ef8d218fff761448509bb85) demonstrates quote validation, review cadence and candidate confirmation. We also consulted [a community Claude implementation](https://github.com/kenryu42/just-so-you-know). Did You Though? has its own Rust implementation, [review instructions](src/judge.md) and [delivery rules](src/policy.rs).
 
 ## Provider routing
 
-The [Codex hooks](https://learn.chatgpt.com/docs/hooks) expose a model and a transcript path. Did You Though? selects the hook’s model or the matching turn’s model. Session metadata supplies the provider ID. Neither identifies every URL override of the original process.
+**Using the same model doesn’t guarantee the same account or endpoint.** The [Codex hooks](https://learn.chatgpt.com/docs/hooks) give the plugin a model and a transcript path. It uses that model or the matching turn’s model. Session metadata supplies the provider ID. Neither tells the plugin about every URL override in the original process.
 
 The local plugin opens a separate [Codex app-server](https://learn.chatgpt.com/docs/app-server) with the same Codex home. It requires a configured destination, verifies the provider ID and base URL in the reviewer configuration, then checks the model, provider, ephemeral thread and read-only sandbox returned by the server. A mismatch suppresses review. An unavailable CLI, unsupported provider or missing log also leaves only the local checks.
 
@@ -39,7 +43,7 @@ A custom gateway must already work with the CLI’s home configuration. Configur
 
 ## Settings
 
-Did You Though? returns a note through the originating chat's hook. Its reviewer uses a separate ephemeral process with hooks, completion callbacks, terminal alerts, desktop notifications and saved history disabled. Before starting a review, it checks those settings and skips the review if it cannot confirm them. The main chat keeps its normal notifications. Asking to share a note starts a normal turn in that chat.
+There’s no reason for your laptop to announce that the reviewer has finished thinking. The reviewer runs in a separate temporary process with hooks, completion callbacks, terminal alerts, desktop notifications and saved history disabled. It checks those settings before every review and skips the review if it can’t confirm them. A finding goes back through the original chat’s hook. Your normal Codex notifications stay on their usual settings. Sending `did-you-though share` starts an ordinary turn in that chat.
 
 Settings live in `$CODEX_HOME/did-you-though/config.json`. Without `CODEX_HOME` the default directory is `~/.codex/did-you-though/`. `setup openai` creates the file without replacing existing settings. If you have an existing config, merge the intended settings by hand. Use private permissions and keep credentials out of this file.
 
@@ -66,7 +70,7 @@ For shell commands inside `exec` without an explicit parent ID, the plugin uses 
 
 The [reader](src/evidence.rs) checks that the transcript belongs to the current local session and turn. It prioritizes the initial goal, recent directions and earlier constraints. It selects roughly 100 KB of visible text from the user, assistant and tools, plus focus preferences, previous notes and instructions. It reads older records for user goals and boundaries, and retains more detail from the most recent 8 MiB of the log. If a nested tool is represented by its parent shell command, the reader uses that recorded result. It never substitutes the raw unflushed tool response.
 
-Long records can be clipped or skipped. Common credential formats are filtered, but private content may survive filtering. Tool output can be misleading. An exact quote proves where text came from. The judgment about its meaning can still be wrong.
+Long records can get clipped or skipped. The filter catches common credential formats and can miss private content. An exact quote tells you where the text came from. The tool, the reviewer or both can still be wrong.
 
 A human-facing proposal needs two or three distinct, verified excerpts from at least two different records. Two lines in one tool result count as a single witness. The same reviewer attempts to disprove its first assessment. It can confirm the wording, lower urgency, drop the optional task context or withdraw the finding. A replacement finding is rejected. Both passes can make the same error. A model-facing hint should point at something Codex can still check.
 
@@ -76,6 +80,8 @@ The plugin asks for a read-only, ephemeral thread with approvals disabled. It tu
 
 ## Timing and cache behavior
 
+The plugin checks occasionally while Codex works and can take one more look at the final answer. If waiting for that last check drives you up the wall, set `skip_final_review` to `true`.
+
 After a first change, a high-impact event or six tools, the background reviewer becomes eligible. Further ordinary reviews generally need another six operations and 45 seconds, or three operations and two minutes. Important events can trigger earlier. Repeated negative feedback slows routine reviews. A completed turn, revised request, replacement result for a recent operation or a new edit can invalidate a pending finding.
 
 Tool-backed answers and consequential decisions can receive a final check at `Stop`. The model deadlines are 62 seconds in the background and 30 seconds at completion. The outer hooks allow 75 and 40 seconds respectively. Standard human warnings have a two-minute cooldown. A distinct urgent event or a local contradiction can still surface. The reviewer never schedules a recurring job.
@@ -84,6 +90,8 @@ Claude’s published `model.fork` contract supports reusing the session request 
 
 ## New chat context
 
+“This seems wrong” is a fairly mysterious opening line in an empty chat. The reviewer gets a chance to explain what you were doing while it still has the evidence in front of it.
+
 For a human finding the reviewer can supply one task sentence of up to 180 characters in the same assessment. It cites a user block and a short phrase shared by that block and the sentence. Rust checks the match, rejects unsafe formatting and common secrets, and validates the source again before delivery. The anchor establishes a connection to the request but cannot prove the whole paraphrase. The confirmation pass can drop an uncertain sentence without discarding a valid finding.
 
 The short sentence travels with that finding in the native warning and temporary thread record. The desktop menu shows it before a fresh chat opens. It stays out of preference memory, private reminders, the quoted finding copied to the clipboard and subsequent reviewer history summaries. The renderer never requests an introduction from a different conversation. No model runs on click.
@@ -91,6 +99,8 @@ The short sentence travels with that finding in the native warning and temporary
 For a fork, the card uses a native control in the current thread’s title menu. It compares conversation and history identifiers in memory, waits for an empty destination editor and pastes only the finding. It does not request a new Git worktree, send a turn, or export the transcript through the launcher. Codex itself manages the fork and its history. An app update or an unavailable control can prevent insertion.
 
 ## Preference memory
+
+Copying a warning might mean you found it useful. It might also mean you’re about to send someone a screenshot of how wrong it was. A copy earns zero points.
 
 The local profile is shared across chats, including projects. `memory.json` stores up to five of seven general categories (scope, verification, release, architecture, decisions, assumptions and side effects), a score and age for each, and bounded counters for maintenance. No raw task text enters that file. Temporary evidence remains subject to the separate seven-day thread policy. `focus.md` is an independent file you control.
 
@@ -103,6 +113,8 @@ After 12 delivered human findings, a quiet model review with enough time left ca
 The model may propose softening or forgetting a priority. Rust rejects arbitrary text, unknown categories, duplicate changes and attempts to strengthen a preference. It applies changes only to stale or conflicted inferences, protects direct signals in the current window, and discards results if consent, session or memory changed while the request was running. Failures leave the scores intact and back off for an hour. `did-you-though memory clear` clears the profile and its maintenance counters. `did-you-though memory off` also disables future learning. The independent button counts remain.
 
 ## Token accounting
+
+**An API estimate isn’t a bill.** Your plan may already cover the review. Silent checks can still use tokens, so the plugin counts those too.
 
 `did-you-though status` reports this chat. `did-you-though usage` and Hook stats report the profile. The latter includes quiet assessments, challenges, memory checks and reviews that never surface a warning. Local rules and button feedback add no model tokens. The profile file `usage.json` contains numeric aggregates only. It is independent of the seven-day note cleanup.
 

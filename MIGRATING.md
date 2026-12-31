@@ -1,21 +1,23 @@
 # Upgrading Did You Though?
 
-## From 0.4
+## From 0.4 or 0.5.0
 
-Keep your existing profile. The plugin ID, marketplace name, settings, click counts, usage and preference files are unchanged.
+Keep your profile. You’ve already told this plugin what you find annoying. Once should be enough.
 
-1. Finish active turns. If you installed the optional macOS card, run `node desktop/full-width.mjs remove` from your current package first.
-2. Run `codex plugin remove did-you-though@did-you-though-local` and `codex plugin marketplace remove did-you-though-local`. Keep the data directory.
-3. Extract the [new release](https://github.com/Akrabut/did-you-though/releases/latest) into a stable directory, or update the Git checkout and rebuild. Follow the [installation instructions](README.md#install) to register it. Your previous model opt-in carries over. Skip setup if you are keeping the same provider.
-4. Review the four hooks in a fresh session. On macOS, [install the new desktop card](desktop/README.md#install-or-remove) from the new package if you use Full Width. Relaunch through Full Width.
+1. Let active turns finish. If you use the optional Mac card, run `node desktop/full-width.mjs remove` from the **old** package before replacing it.
+2. Run `codex plugin remove did-you-though@did-you-though-local` and `codex plugin marketplace remove did-you-though-local`. Leave the data directory alone.
+3. Extract the [new release](https://github.com/Akrabut/did-you-though/releases/latest) somewhere permanent, or update your Git checkout and rebuild. Follow the [installation instructions](README.md#install) to register it. If you use Full Width, [install the card](desktop/README.md#install-or-remove) from the new package and relaunch through Full Width.
+4. Start a **fresh chat**, review the four hooks and send `did-you-though status`. An existing chat may still use the older hooks.
 
-The new reviewer requests High effort for suggestions and confirmation. A previously generated warning can lack a task introduction. Starting a fresh chat from it uses the source title when available.
+The plugin and marketplace IDs stay the same. Your settings, button counts, usage and preferences carry over. **That includes your choice to enable model review.** Skip setup if you’re keeping the same provider.
+
+Coming from 0.4? The reviewer now asks for High effort for suggestions and confirmation. Older warnings may lack an introduction for a new chat. The card uses the original chat title when it can verify it.
 
 ## From Second Look 0.3
 
-The project is now **Did You Though?** The old GitHub links redirect, but Codex identifies a plugin by its marketplace and plugin IDs. Installing both versions would run two sets of hooks.
+GitHub follows the rename to **Did You Though?** automatically. Codex uses marketplace and plugin IDs, so it sees two different plugins. Keep both and you’ll get a second opinion on your second opinion.
 
-## 1. Retire the old hooks
+### 1. Retire the old hooks
 
 Finish any turns using the old plugin. If you used a development build with the optional Full Width card, run `node desktop/full-width.mjs remove` from the **old** directory first. The public 0.3.0 build had text warnings only.
 
@@ -24,7 +26,7 @@ codex plugin remove second-look@second-look-local
 codex plugin marketplace remove second-look-local
 ```
 
-## 2. Decide whether to keep your settings
+### 2. Decide whether to keep your settings
 
 For a fresh start, skip this step. The new plugin starts with local checks only. Your old data stays on disk.
 
@@ -39,7 +41,7 @@ fi
 
 If both directories exist, keep them separate and review [the settings](INSPECTION.md#settings) before copying anything. To force local checks, set `DID_YOU_THOUGH_LOCAL_ONLY=1` in the environment that starts Codex. The old `SECOND_LOOK_LOCAL_ONLY` switch still suppresses model requests.
 
-## 3. Prepare the new package
+### 3. Prepare the new package
 
 For a source checkout, you can update the Git remote in place.
 
@@ -49,8 +51,10 @@ git pull --ff-only
 ./build.sh
 ```
 
-For a prebuilt release, extract it and open its directory. If you moved the state directory, you can run `./plugin/did-you-though import-usage` **before the first review**. It collects token counters from the retained thread records once and refuses to overwrite an existing total. Old records only kept the last model per chat, so historical estimates can be imprecise when models changed. Missing models and ambiguous long requests stay unpriced. Expired records cannot be recovered.
+For a prebuilt release, extract it and open its directory. If you moved your data, you can run `./plugin/did-you-though import-usage` **before the first review**. It adds up the token counts that are still on disk. It won’t overwrite an existing total or recover expired records.
 
-## 4. Register the new plugin
+Old records kept only the last model per chat. If you switched models, take those cost estimates with a pinch of salt. The importer leaves missing models and ambiguous long requests unpriced.
+
+### 4. Register the new plugin
 
 Follow the [installation steps](README.md#install), review the four hook commands and start a fresh session. The new chat command is `did-you-though status`. Check that the reported review mode is the one you want. If you kept your configuration, there is no need to run setup again.

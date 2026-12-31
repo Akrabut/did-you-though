@@ -261,10 +261,10 @@ pub fn record(t: &mut Turn, e: &Event) -> Option<LocalNote> {
         t.read_only_warned = true;
         return Some(LocalNote {
             category: "scope",
-            summary: "Codex edited files during a **read-only** task.".into(),
+            summary: "You asked for **read-only**. Codex edited files.".into(),
             details: [
-                "You asked for inspection only. `apply_patch` reported a successful edit.".into(),
-                "Review the diff before deciding which changes to keep.".into(),
+                "`apply_patch` reported a successful edit.".into(),
+                "Check the diff before deciding what to keep.".into(),
             ],
         });
     }
@@ -358,11 +358,8 @@ pub fn contradiction(t: &Turn, answer: &str) -> Option<LocalNote> {
                     category: "release",
                     summary: format!("PR #{number} was {state} at the last check."),
                     details: [
-                        format!(
-                            "The answer reports a merge. `gh pr view` showed #{number} as {status}."
-                        ),
-                        "Check the current merge time and commit before relying on this change."
-                            .into(),
+                        format!("Codex says it merged. `gh pr view` listed #{number} as {status}."),
+                        "GitHub gets a vote here. Check the merge time and commit.".into(),
                     ],
                 });
             }
@@ -394,16 +391,17 @@ pub fn contradiction(t: &Turn, answer: &str) -> Option<LocalNote> {
                     .is_none_or(|n| n.as_str().eq_ignore_ascii_case(name))
             }) {
                 let statement = if claim[0].len() > 72 || !claim[0].ends_with(['.', '!']) {
-                    "The answer reports a pass.".into()
+                    "Codex called that a pass.".into()
                 } else {
-                    format!("The answer says “{}”", &claim[0])
+                    format!("Codex said “{}”", &claim[0])
                 };
                 return Some(LocalNote {
                     category: "verification",
                     summary: test_summary(runner, result),
                     details: [
-                        format!("{statement} The latest run reported `{result}`."),
-                        "Rerun the affected suite to confirm whether it passes.".into(),
+                        format!("{statement} A generous reading of `{result}`."),
+                        "That’s the last run I saw. Check for a newer one or rerun the suite."
+                            .into(),
                     ],
                 });
             }
