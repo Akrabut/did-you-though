@@ -10,9 +10,11 @@ Hover over an icon or focus it with the keyboard to see its action. The chevron�
 
 The card and tooltips follow the app’s active theme, including custom fonts, sizes, colors and accents. The hints stay within the left and right edges of the card.
 
+Choose **Not useful** in the expanded action row to dismiss the finding and record one **Not useful** click. The **×** dismisses without marking it as unhelpful. If Codex groups several warnings in the same banner, **Not useful** hides only the selected finding. It leaves your draft alone, sends nothing and has no effect on future reviews.
+
 ### Button counts
 
-Open the native **Hook stats** icon on a Second Look warning to see **Second Look clicks** between Codex’s run totals and run history. The eight totals cover the three chat actions, copy, expand, collapse, dismiss and Hook stats itself. Opening this dialog counts immediately.
+Open the native **Hook stats** icon on a Second Look warning to see **Second Look clicks** between Codex’s run totals and run history. The nine totals cover the three chat actions, Not useful, copy, expand, collapse, dismiss and Hook stats itself. Opening this dialog counts immediately. Each **Not useful** click increments just its own total. Use the next finding to check the count after closing the current one.
 
 The counts start when this feature is installed. They include mouse clicks and keyboard button activations, even if the requested action cannot finish. Hover, focus, Escape, programmatic clicks and redraws do not count. The totals span chats in this local Codex app profile. They contain only numbers under the fixed action names in the local storage key `second-look.button-clicks.v1`. No events, thread IDs, timestamps or content are recorded or sent. Clearing app storage clears the totals. If local storage is unavailable, the panel indicates that counts last for this window only.
 

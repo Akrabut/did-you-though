@@ -51,10 +51,9 @@ export function parseNote(raw) {
 function clickStats() {
   const key = "second-look.button-clicks.v1";
   const labels = {
-    here: "Chat in this session", expand: "Expand",
-    new: "New chat", collapse: "Collapse",
-    side: "Side chat", dismiss: "Dismiss warning",
-    copy: "Copy finding", stats: "Hook stats",
+    here: "Chat in this session", expand: "Expand", copy: "Copy finding",
+    new: "New chat", collapse: "Collapse", notUseful: "Not useful",
+    side: "Side chat", dismiss: "Dismiss warning", stats: "Hook stats",
   };
   let persistent = true;
   const totals = Object.fromEntries(Object.keys(labels).map(name => [name, 0]));
@@ -108,7 +107,7 @@ function clickStats() {
   return { record, section };
 }
 
-function renderCard(host, note, onFollowUp, css, record) {
+function renderCard(host, note, css, { onFollowUp, onDiscard, record }) {
   const shadow = host.attachShadow({ mode: "open" });
   const node = (tag, cls, text) => {
     const el = document.createElement(tag);
@@ -121,6 +120,7 @@ function renderCard(host, note, onFollowUp, css, record) {
     toggle: "m6 9 6 6 6-6",
     copy: "M8 10a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2Z M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2",
     check: "m4 12 5 5L20 6",
+    notUseful: "M16 14V4H6.8a2 2 0 0 0-1.9 1.45l-1.8 6A2 2 0 0 0 5 14h5l-.7 4.6a1.9 1.9 0 0 0 3.5 1.3L16 14Zm0-10h3a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-3",
     here: "M20 12a8 8 0 0 1-8 8H4l1.8-4A8 8 0 1 1 20 12Z M8.5 11h7 M8.5 14.5h4",
     new: "M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5 M10 14l.5-3.5L18 3a2.1 2.1 0 0 1 3 3l-7.5 7.5Z",
     side: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M13.5 4v16 M16.5 8h1.5 M16.5 11h1.5",
@@ -201,14 +201,19 @@ function renderCard(host, note, onFollowUp, css, record) {
     ["here", "Chat in this session", "Prepare a reply in the main chat"],
     ["new", "New chat", "Start a new chat with this finding"],
     ["side", "Side chat", "Start a side chat with this finding"],
+    ["notUseful", "Not useful", "Dismiss this finding and count it as not useful."],
   ]) {
     const action = node("button", "action");
     action.type = "button";
-    action.setAttribute("aria-description", tip + ". Review the draft before sending.");
+    action.setAttribute("aria-description", key === "notUseful" ? tip : tip + ". Review the draft before sending.");
     action.append(icon(key), label);
     action.addEventListener("click", async event => {
-      if (!event.isTrusted || !host.isConnected || body.inert || row.hasAttribute("aria-busy")) return;
+      if (!event.isTrusted || !host.isConnected || host.hidden || body.inert || row.hasAttribute("aria-busy")) return;
       record(event, key);
+      if (key === "notUseful") {
+        onDiscard();
+        return;
+      }
       row.setAttribute("aria-busy", "true");
       feedback.hidden = true;
       try {
@@ -466,12 +471,15 @@ const globalStyles = `
   [data-second-look-counts] header strong { font-weight: 570 }
   [data-second-look-counts] header span { color: var(--sl-label); font-size: var(--text-xs, .9em) }
   [data-second-look-counts] dl {
-    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: .3em 2.4em; margin: 0;
+    display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr) minmax(0, .9fr);
+    gap: .3em 2em; margin: 0;
   }
   [data-second-look-counts] dt { color: var(--sl-label); overflow-wrap: anywhere }
   [data-second-look-counts] dd {
     margin: 0; text-align: end; font-variant-numeric: tabular-nums; font-weight: 520; overflow-wrap: anywhere;
+  }
+  @container second-look-counts (width < 37em) {
+    [data-second-look-counts] dl { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   }
   @container second-look-counts (width < 27em) {
     [data-second-look-counts] dl { grid-template-columns: minmax(0, 1fr) }
@@ -497,6 +505,10 @@ const globalStyles = `
     letter-spacing: var(--tooltip-letter-spacing, normal);
   }
   [data-thread-scroll-footer] [data-second-look-original] { display: none !important }
+  [data-second-look-card][hidden] { display: none !important }
+  [data-second-look-banner]:not(:has(p:not([data-second-look-original]), [data-second-look-card]:not([hidden]))) {
+    display: none !important;
+  }
   [data-thread-scroll-footer] [data-second-look-card] {
     display: block; min-width: 0; width: 100%; white-space: normal;
     --sl-accent: var(--codex-theme-accent-text, var(--color-text-accent, var(--codex-theme-accent-color, var(--color-text-warning, currentColor))));
@@ -628,7 +640,8 @@ const cardStyles = `
   }
   :host(:nth-child(2):last-child) .actions { padding-inline-end: 40px }
   .action {
-    padding: 6px 10px; min-height: 31px; border-radius: 9px; gap: 7px;
+    padding: 6px 10px; min-height: 31px; min-width: 0; border-radius: 9px; gap: 7px;
+    text-wrap: balance; overflow-wrap: anywhere;
     font-size: var(--sl-small); line-height: 1.35; font-weight: 500; color: var(--muted);
     transition: background-color .15s ease, transform .12s ease;
   }
@@ -647,13 +660,13 @@ const cardStyles = `
     .disclosure { grid-template-columns: auto 1fr auto; row-gap: 5px; padding-block: 11px }
     .summary { grid-column: 1/-1; grid-row: 2; box-shadow: none; margin: 0; padding: 0 }
     .toggle { grid-column: 3; grid-row: 1 }
-    .action { flex: auto; justify-content: center; gap: 5px; padding-inline: 6px }
+    .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 3px }
+    .action { justify-content: center; gap: 5px; padding-inline: 6px }
+    .action:first-child { margin: 0 }
   }
   @container second-look (width < 390px) {
     li { padding-inline-start: 15px }
     li::before { inset-inline-start: 1px }
-    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 3px }
-    .action:first-child { grid-column: 1/-1; margin: 0 }
   }
   @container second-look (width < 260px) {
     .look { display: none }
@@ -847,16 +860,18 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
     };
   }
   const banners = new Map();
+  function unbindIfEmpty(status) {
+    if (status.querySelector("[data-second-look-card]:not([hidden])")) return;
+    banners.get(status)?.();
+    banners.delete(status);
+    if (!status.querySelector("[data-second-look-card]")) status.removeAttribute("data-second-look-banner");
+  }
   function remove(p) {
     const { host, status, list, clearHints } = cards.get(p);
     for (const clear of clearHints) clear?.();
     host.remove();
     if (!list.querySelector("[data-second-look-card]")) list.removeAttribute("data-second-look-list");
-    if (!status.querySelector("[data-second-look-card]")) {
-      banners.get(status)?.();
-      banners.delete(status);
-      status.removeAttribute("data-second-look-banner");
-    }
+    unbindIfEmpty(status);
     p.removeAttribute("data-second-look-original");
     cards.delete(p);
   }
@@ -874,7 +889,19 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
     if (!note) return;
     const host = document.createElement("div");
     host.setAttribute("data-second-look-card", "");
-    render(host, note, (action, draft) => follow(host, action, draft, lifetime.signal), componentStyles, clicks.record);
+    render(host, note, componentStyles, {
+      record: clicks.record,
+      onFollowUp: (action, draft) => follow(host, action, draft, lifetime.signal),
+      onDiscard() {
+        // The native X clears the whole banner. Keep sibling warnings visible
+        // until their own dismissal. A replacement paragraph gets a fresh card.
+        const shared = Array.from(status.querySelectorAll("p"))
+          .some(other => other !== p && !cards.get(other)?.host.hidden);
+        host.hidden = true;
+        unbindIfEmpty(status);
+        if (!shared) status.querySelector('button[aria-label="Dismiss hook warning"]')?.click();
+      },
+    });
     p.after(host);
     p.setAttribute("data-second-look-original", "");
     const list = p.parentElement;

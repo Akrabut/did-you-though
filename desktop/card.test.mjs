@@ -160,7 +160,7 @@ test("Rust hook to disclosure, keyboard, back to native dismissal", async t => {
   await page.mouse.move(0, 0);
   assert.equal(await card.locator("li").count(), 2);
   assert.equal(await card.locator("li code").textContent(), "FAILED (failures=1)");
-  assert.deepEqual(await card.locator(".action").allTextContents(), ["Chat in this session", "New chat", "Side chat"]);
+  assert.deepEqual(await card.locator(".action").allTextContents(), ["Chat in this session", "New chat", "Side chat", "Not useful"]);
   await shot("expanded");
   await toggle.press("Escape");
   assert.equal(await card.locator(".actions").isVisible(), false);
@@ -314,7 +314,7 @@ test("untrusted formatting never creates an active element or command", async t 
   const { card, toggle } = await fixture(t, { message });
   await toggle.click();
   assert.equal(await card.locator("a, img, iframe, script, form").count(), 0);
-  assert.equal(await card.locator("button").count(), 5);
+  assert.equal(await card.locator("button").count(), 6);
   assert.equal(await card.locator("code").textContent(), "<button>");
   assert.match(await card.locator("li").first().textContent(), /onerror/);
   for (const m of ["A note", "Second Look · status", release + "\nOther text",
@@ -590,7 +590,8 @@ test("icon hints explain the actual action without overlaying the text or duplic
   assert.equal(await copy.getAttribute("title"), null);
   await expectHint(dismiss, "Dismiss warning");
   await expectHint(card.locator(".action").first(), "Prepare a reply in the main chat. Review the draft before sending.");
-  await expectHint(card.locator(".action").last(), "Start a side chat with this finding. Review the draft before sending.");
+  await expectHint(card.getByRole("button", { name: "Side chat" }), "Start a side chat with this finding. Review the draft before sending.");
+  await expectHint(card.getByRole("button", { name: "Not useful" }), "Dismiss this finding and count it as not useful.");
   assert.equal(await stats.evaluate(b => getComputedStyle(b, "::after").content), "none");
   assert.ok((await stats.boundingBox()).width <= 32);
   await stats.hover();
@@ -688,7 +689,7 @@ test("real button activations count once across cards, rerenders and reloads, wi
   await clicks.waitFor();
   assert.equal(await clicks.count(), 1);
   assert.equal(await clicks.locator("header span").textContent(), "All chats on this device");
-  assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","2","0","1","0","0","1","1"]);
+  assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","2","1","0","1","0","0","0","1"]);
   assert.equal(await clicks.evaluate(el => el.nextElementSibling.id), "history");
   await page.evaluate(() => {
     const stats = document.querySelector('button[aria-label="Hook stats"]');
@@ -697,7 +698,7 @@ test("real button activations count once across cards, rerenders and reloads, wi
     document.getElementById("hook-runs").remove();
   });
   await page.getByLabel("Dismiss hook warning").click();
-  const expected = { here: 0, expand: 2, new: 0, collapse: 1, side: 0, dismiss: 1, copy: 1, stats: 1 };
+  const expected = { here: 0, expand: 2, new: 0, collapse: 1, side: 0, dismiss: 1, copy: 1, stats: 1, notUseful: 0 };
   assert.deepEqual(await readClicks(page), expected);
   assert.equal(await page.evaluate(() => localStorage.length), 1);
   await page.reload();
@@ -715,7 +716,7 @@ test("native stats remain usable with unavailable storage and a narrow window", 
   const clicks = page.locator(clickSection);
   await clicks.waitFor();
   assert.equal(await clicks.locator("header span").textContent(), "This window only");
-  assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","1","0","0","0","0","0","1"]);
+  assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","1","0","0","0","0","0","0","1"]);
   assert.ok(await clicks.evaluate(el => el.scrollWidth <= el.clientWidth));
   assert.ok((await page.locator("#history").boundingBox()).height > 60);
   await page.evaluate(() => globalThis[Symbol.for("second-look.desktop")]());
@@ -734,7 +735,7 @@ test("invalid local counts recover without affecting unrelated dialogs or contro
   }, clicksKey);
   await card.locator(".disclosure").click();
   assert.deepEqual(await readClicks(page), {
-    here: 0, expand: 1, new: 0, collapse: 0, side: 3, dismiss: 0, copy: 0, stats: 0,
+    here: 0, expand: 1, new: 0, collapse: 0, side: 3, dismiss: 0, copy: 0, stats: 0, notUseful: 0,
   });
   await page.evaluate(key => localStorage.setItem(key, "{"), clicksKey);
   await card.locator(".disclosure").click();
@@ -785,3 +786,114 @@ for (const width of [320, 780]) {
     assert.equal(await page.getByRole("tooltip").textContent(), "Hook stats");
   });
 }
+
+test("Not useful dismisses the native warning once, counts separately and leaves the draft alone", async t => {
+  const { page, card, toggle } = await fixture(t, { persistent: true });
+  const draft = page.locator("main [data-codex-composer]");
+  await draft.fill("Keep this draft");
+  const button = card.getByRole("button", { name: "Not useful" });
+  assert.equal(await button.isVisible(), false);
+  await toggle.click();
+  await page.getByLabel("Dismiss hook warning").evaluate(el => {
+    window.dismissals = 0;
+    el.addEventListener("click", () => ++window.dismissals);
+  });
+  await button.evaluate(el => el.click());
+  assert.equal(await button.isVisible(), true);
+  assert.equal((await readClicks(page)).notUseful, 0);
+  await button.click();
+  assert.equal(await page.locator("aside[role=status]").count(), 0);
+  assert.equal(await page.evaluate(() => window.dismissals), 1);
+  assert.equal(await draft.textContent(), "Keep this draft");
+  assert.deepEqual(await page.evaluate(() => window.count), { new: 0, side: 0, sent: 0 });
+  const counts = await readClicks(page);
+  assert.equal(counts.notUseful, 1);
+  assert.equal(counts.dismiss, 0);
+  assert.equal(counts.expand, 1);
+  assert.equal(Object.values(counts).reduce((a,b) => a + b), 2);
+  await page.reload();
+  assert.deepEqual(await readClicks(page), counts);
+});
+
+test("Not useful preserves other hooks in a shared banner and resets on a new finding", async t => {
+  const { page, card, toggle } = await fixture(t, { persistent: true, extras: ["Another plugin’s warning"] });
+  const stats = await mountStats(page);
+  await toggle.click();
+  await card.getByRole("button", { name: "Not useful" }).press("Space");
+  assert.equal(await card.isVisible(), false);
+  assert.equal(await page.getByText("Another plugin’s warning").isVisible(), true);
+  assert.equal(await page.locator(".messages > p:visible").count(), 1);
+  assert.equal((await readClicks(page)).notUseful, 1);
+  assert.equal((await readClicks(page)).dismiss, 0);
+  await page.locator(".messages > p").first().evaluate((p, value) => { p.textContent = value; }, release);
+  await card.waitFor();
+  assert.match(await card.locator(".summary").textContent(), /export/);
+  await stats.click();
+  const count = page.locator(clickSection + " dl > div").filter({ hasText: "Not useful" }).locator("dd");
+  assert.equal(await count.textContent(), "1");
+  assert.deepEqual(await page.evaluate(() => window.count), { new: 0, side: 0, sent: 0 });
+  assert.equal(await page.locator("[data-codex-composer]").textContent(), "");
+});
+
+test("discarding the final visible Second Look in a shared banner closes it", async t => {
+  const { page, toggle, card } = await fixture(t, { persistent: true, extras: [release] });
+  await toggle.click();
+  await card.getByRole("button", { name: "Not useful" }).click();
+  const remaining = page.locator("[data-second-look-card]:visible");
+  assert.equal(await remaining.count(), 1);
+  assert.match(await remaining.locator(".summary").textContent(), /export/);
+  await remaining.locator(".disclosure").click();
+  await remaining.getByRole("button", { name: "Not useful" }).press("Enter");
+  assert.equal(await page.locator("aside[role=status]").count(), 0);
+  const counts = await readClicks(page);
+  assert.equal(counts.notUseful, 2);
+  assert.equal(counts.dismiss, 0);
+  assert.equal(counts.collapse, 0);
+  assert.deepEqual(await page.evaluate(() => window.count), { new: 0, side: 0, sent: 0 });
+});
+
+test("closing another plugin’s remaining warning does not count as a Second Look dismissal", async t => {
+  const { page, card, toggle } = await fixture(t, { persistent: true, extras: ["Unrelated warning"] });
+  await toggle.click();
+  await card.getByRole("button", { name: "Not useful" }).click();
+  const before = await readClicks(page);
+  await page.getByLabel("Dismiss hook warning").click();
+  assert.equal(await page.locator("[role=status]").count(), 0);
+  assert.deepEqual(await readClicks(page), before);
+});
+
+test("discard stays local if Codex disables its close button and a later warning remains usable", async t => {
+  const { page, card, toggle } = await fixture(t, { persistent: true });
+  await page.getByLabel("Dismiss hook warning").evaluate(el => { el.disabled = true; });
+  await toggle.click();
+  await card.getByRole("button", { name: "Not useful" }).click();
+  assert.equal(await page.locator("[role=status]").isVisible(), false);
+  assert.equal((await readClicks(page)).notUseful, 1);
+  await page.locator(".messages > p").evaluate((p, text) => { p.textContent = text; }, release);
+  await card.waitFor();
+  assert.match(await card.locator(".summary").textContent(), /export/);
+  await page.getByLabel("Dismiss hook warning").evaluate(el => { el.disabled = false; });
+  await page.getByLabel("Dismiss hook warning").click();
+  const counts = await readClicks(page);
+  assert.equal(counts.dismiss, 1);
+  assert.equal(counts.notUseful, 1);
+});
+
+test("the next Hook stats panel shows the discarded finding once in the nine button totals", async t => {
+  const { page, card, toggle } = await fixture(t, { persistent: true, extras: [release] });
+  await toggle.click();
+  await card.getByRole("button", { name: "Not useful" }).click();
+  await page.locator("[data-second-look-card]:visible .disclosure").click();
+  const stats = await mountStats(page, { width: 640 });
+  await stats.click();
+  const section = page.locator(clickSection);
+  await section.waitFor();
+  const values = await section.locator("dl > div").evaluateAll(rows => Object.fromEntries(
+    rows.map(row => [row.querySelector("dt").textContent, row.querySelector("dd").textContent])));
+  assert.deepEqual(values, {
+    "Chat in this session": "0", "New chat": "0", "Side chat": "0", "Copy finding": "0",
+    "Expand": "2", "Collapse": "0", "Dismiss warning": "0", "Not useful": "1", "Hook stats": "1",
+  });
+  assert.ok(await section.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+  if (out) await section.screenshot({ path: join(out, "clicks.png") });
+});
