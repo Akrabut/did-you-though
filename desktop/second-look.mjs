@@ -46,7 +46,69 @@ export function parseNote(raw) {
   return ok(summary, 120) && details.every(s => ok(s, 180)) ? { summary, details } : null;
 }
 
-function renderCard(host, note, onFollowUp, css) {
+// One bounded set of totals per local app profile. No thread identifiers,
+// quoted text, timestamps or individual events are stored.
+function clickStats() {
+  const key = "second-look.button-clicks.v1";
+  const labels = {
+    here: "Chat in this session", expand: "Expand",
+    new: "New chat", collapse: "Collapse",
+    side: "Side chat", dismiss: "Dismiss warning",
+    copy: "Copy finding", stats: "Hook stats",
+  };
+  let persistent = true;
+  const totals = Object.fromEntries(Object.keys(labels).map(name => [name, 0]));
+  function read() {
+    if (!persistent) return;
+    let raw;
+    try { raw = localStorage.getItem(key); }
+    catch { persistent = false; return; }
+    let saved;
+    if (raw && raw.length <= 1024) {
+      try { saved = JSON.parse(raw); } catch { /* Recover with empty counts. */ }
+    }
+    for (const name of Object.keys(labels)) {
+      const value = saved?.[name];
+      totals[name] = Number.isSafeInteger(value) && value >= 0 ? value : 0;
+    }
+  }
+  function record(event, name) {
+    if (!event.isTrusted || !Object.hasOwn(labels, name)) return;
+    read();
+    totals[name] = Math.min(totals[name] + 1, Number.MAX_SAFE_INTEGER);
+    if (persistent) {
+      try { localStorage.setItem(key, JSON.stringify(totals)); }
+      catch { persistent = false; }
+    }
+  }
+  function section() {
+    read();
+    const block = document.createElement("section");
+    block.setAttribute("data-second-look-counts", "");
+    block.setAttribute("aria-label", "Second Look clicks");
+    const head = document.createElement("header");
+    const title = document.createElement("strong");
+    title.textContent = "Second Look clicks";
+    const scope = document.createElement("span");
+    scope.textContent = persistent ? "All chats on this device" : "This window only";
+    head.append(title, scope);
+    const list = document.createElement("dl");
+    for (const [name, label] of Object.entries(labels)) {
+      const row = document.createElement("div");
+      const term = document.createElement("dt");
+      const value = document.createElement("dd");
+      term.textContent = label;
+      value.textContent = totals[name].toLocaleString();
+      row.append(term, value);
+      list.append(row);
+    }
+    block.append(head, list);
+    return block;
+  }
+  return { record, section };
+}
+
+function renderCard(host, note, onFollowUp, css, record) {
   const shadow = host.attachShadow({ mode: "open" });
   const node = (tag, cls, text) => {
     const el = document.createElement(tag);
@@ -123,6 +185,7 @@ function renderCard(host, note, onFollowUp, css) {
   let reset;
   copy.addEventListener("click", async e => {
     if (!e.isTrusted || !host.isConnected) return;
+    record(e, "copy");
     const value = finding.join("\n");
     try {
       await navigator.clipboard.writeText(value);
@@ -141,10 +204,11 @@ function renderCard(host, note, onFollowUp, css) {
   ]) {
     const action = node("button", "action");
     action.type = "button";
-    action.title = tip + ". Review the draft before sending.";
+    action.setAttribute("aria-description", tip + ". Review the draft before sending.");
     action.append(icon(key), label);
     action.addEventListener("click", async event => {
       if (!event.isTrusted || !host.isConnected || body.inert || row.hasAttribute("aria-busy")) return;
+      record(event, key);
       row.setAttribute("aria-busy", "true");
       feedback.hidden = true;
       try {
@@ -168,7 +232,10 @@ function renderCard(host, note, onFollowUp, css) {
     if (!open) feedback.hidden = true;
   }
   expand(false);
-  disclosure.addEventListener("click", () => expand(body.inert));
+  disclosure.addEventListener("click", event => {
+    record(event, body.inert ? "expand" : "collapse");
+    expand(body.inert);
+  });
   shadow.addEventListener("keydown", e => {
     if (e.key === "Escape" && !body.inert) {
       e.preventDefault();
@@ -383,6 +450,36 @@ async function followUp(host, action, draft, lifetime) {
 }
 
 const globalStyles = `
+  [data-second-look-counts] {
+    --sl-rule: var(--color-border-primary-outline, color-mix(in srgb, currentColor 12%, transparent));
+    --sl-label: var(--color-text-secondary, color-mix(in srgb, currentColor 70%, transparent));
+    container: second-look-counts / inline-size;
+    flex: 0 1 auto; min-height: 0; max-height: min(32vh, 22rem);
+    margin-block-start: 12px; padding-block: 12px; border-block: 1px solid var(--sl-rule);
+    font: inherit; font-size: var(--text-sm, .94em); line-height: 1.45;
+    overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  }
+  [data-second-look-counts] header, [data-second-look-counts] dl > div {
+    display: flex; justify-content: space-between; align-items: baseline; gap: .75em;
+  }
+  [data-second-look-counts] header { flex-wrap: wrap; row-gap: 0; margin-bottom: .55em }
+  [data-second-look-counts] header strong { font-weight: 570 }
+  [data-second-look-counts] header span { color: var(--sl-label); font-size: var(--text-xs, .9em) }
+  [data-second-look-counts] dl {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: .3em 2.4em; margin: 0;
+  }
+  [data-second-look-counts] dt { color: var(--sl-label); overflow-wrap: anywhere }
+  [data-second-look-counts] dd {
+    margin: 0; text-align: end; font-variant-numeric: tabular-nums; font-weight: 520; overflow-wrap: anywhere;
+  }
+  @container second-look-counts (width < 27em) {
+    [data-second-look-counts] dl { grid-template-columns: minmax(0, 1fr) }
+  }
+  [data-second-look-stats-tip] {
+    position: relative; left: var(--sl-tip-shift, 0px); max-width: var(--sl-tip-width, 100vw);
+    overflow-wrap: anywhere;
+  }
   [data-second-look-tip] {
     position: fixed; inset: auto; margin: 0; pointer-events: none; user-select: none;
     box-sizing: border-box; width: max-content; max-width: calc(100vw - 16px);
@@ -570,7 +667,7 @@ const cardStyles = `
   @media (forced-colors: active) { button { border: 1px solid ButtonText } }
 `;
 
-function install(parse, render, follow, styles, componentStyles) {
+function install(parse, render, follow, styles, componentStyles, createStats) {
   if (window.top !== window || document.documentElement.dataset.codexWindowType !== "electron")
     return { ok: false, code: "unsupported-window" };
   const key = Symbol.for("second-look.desktop");
@@ -578,6 +675,7 @@ function install(parse, render, follow, styles, componentStyles) {
   const footer = "[data-thread-scroll-footer]";
   const selector = footer + ' [role="status"] ' + paragraph;
   const cards = new Map();
+  const clicks = createStats();
   const lifetime = new AbortController();
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(styles);
@@ -591,6 +689,17 @@ function install(parse, render, follow, styles, componentStyles) {
   tip.setAttribute("role", "tooltip");
   tip.popover = "manual";
   let owner, pending, timer;
+  // Fit to the banner as well as the viewport. The stats icon sits very
+  // close to the right edge, even when the app window is quite wide.
+  function tipBounds(banner) {
+    const box = banner.getBoundingClientRect();
+    const left = Math.max(0, box.left) + 8;
+    const right = Math.min(innerWidth, box.right) - 8;
+    return {
+      width: Math.max(1, right - left),
+      fit: (x, width) => Math.max(left, Math.min(x, right - width)),
+    };
+  }
   function hideHint() {
     clearTimeout(timer);
     pending?.abort();
@@ -614,6 +723,10 @@ function install(parse, render, follow, styles, componentStyles) {
         if (!active || !anchor.isConnected || !anchor.getClientRects().length ||
           button.hasAttribute("aria-describedby"))
           return hide();
+        const banner = (button.getRootNode().host || button).closest("[data-second-look-banner]");
+        if (!banner) return hide();
+        const bounds = tipBounds(banner);
+        tip.style.maxWidth = bounds.width + "px";
         tip.textContent = label();
         document.body.append(tip);
         tip.showPopover();
@@ -621,7 +734,7 @@ function install(parse, render, follow, styles, componentStyles) {
         const { width, height } = tip.getBoundingClientRect();
         const x = rect.left + (rect.width - width) / 2;
         const above = rect.top - height - 4;
-        tip.style.left = Math.max(8, Math.min(x, innerWidth - width - 8)) + "px";
+        tip.style.left = bounds.fit(x, width) + "px";
         tip.style.top = (above >= 6 ? above : rect.bottom + 4) + "px";
       }, keyboard ? 0 : 350);
     }
@@ -637,15 +750,111 @@ function install(parse, render, follow, styles, componentStyles) {
       button.removeEventListener("blur", hide);
     };
   }
-  const dismissHints = new Map();
+  // The two native controls live outside the card. Bind once per banner
+  // and follow only that stats button's desktop-owned ARIA references.
+  function bindBanner(status, dismiss) {
+    const clearHint = hint(dismiss, () => "Dismiss warning");
+    const button = () => status.querySelector('button[aria-label="Hook stats"]');
+    function onClick(event) {
+      const target = event.target.closest?.("button");
+      if (target === dismiss) clicks.record(event, "dismiss");
+      else if (target && target === button()) clicks.record(event, "stats");
+    }
+    status.addEventListener("click", onClick, true);
+
+    let dialog, block, wrapper, surface, frame;
+    function populate() {
+      if (!dialog?.isConnected || block?.isConnected) return;
+      const heading = document.getElementById(dialog.getAttribute("aria-labelledby") || "");
+      if (!heading || !dialog.contains(heading) || heading.textContent.trim() !== "Hook stats") return;
+      const totals = dialog.firstElementChild?.children[1];
+      const runs = totals?.querySelector("span");
+      if (!runs || !/^(?:Total runs|Runs)$/.test(runs.textContent.trim())) return;
+      block = clicks.section();
+      totals.after(block);
+    }
+    const content = new MutationObserver(populate);
+
+    function align() {
+      if (!surface?.isConnected || !status.getClientRects().length) return;
+      const bounds = tipBounds(status);
+      surface.style.setProperty("--sl-tip-width", bounds.width + "px");
+      // Measure the popper, shift only its child. Subsequent repositioning
+      // always starts from the app's original placement, without drift.
+      const rect = wrapper.getBoundingClientRect();
+      const shift = bounds.fit(rect.left, rect.width) - rect.left;
+      surface.style.setProperty("--sl-tip-shift", shift + "px");
+    }
+    const size = new ResizeObserver(align);
+    const placement = new MutationObserver(align);
+    function releaseTip() {
+      size.disconnect();
+      placement.disconnect();
+      if (surface) {
+        surface.removeAttribute("data-second-look-stats-tip");
+        surface.style.removeProperty("--sl-tip-width");
+        surface.style.removeProperty("--sl-tip-shift");
+      }
+      wrapper = surface = null;
+    }
+    function sync() {
+      const trigger = button();
+      const linked = name => document.getElementById(trigger?.getAttribute(name) || "");
+      const panel = trigger?.getAttribute("aria-expanded") === "true" ? linked("aria-controls") : null;
+      if (panel !== dialog) {
+        content.disconnect();
+        block?.remove();
+        block = null;
+        dialog = panel;
+        if (panel && panel.matches('[role="dialog"]')) {
+          content.observe(panel, { childList: true, subtree: true });
+          populate();
+        }
+      }
+      const desc = linked("aria-describedby");
+      const anchor = desc?.closest("[data-radix-popper-content-wrapper]") ?? null;
+      if (anchor !== wrapper || surface !== (anchor?.firstElementChild ?? null)) {
+        releaseTip();
+        if (anchor?.firstElementChild && desc.matches('[role="tooltip"]')) {
+          wrapper = anchor;
+          surface = anchor.firstElementChild;
+          surface.setAttribute("data-second-look-stats-tip", "");
+          size.observe(status);
+          size.observe(wrapper);
+          placement.observe(wrapper, { attributes: true, attributeFilter: ["style"] });
+          align();
+        }
+      }
+    }
+    const links = new MutationObserver(() => {
+      sync();
+      // A lazy portal can mount just after the button updates its ARIA attributes.
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(sync);
+    });
+    links.observe(status, { subtree: true, childList: true, attributeFilter: [
+      "aria-controls", "aria-expanded", "aria-describedby",
+    ] });
+    sync();
+    return () => {
+      status.removeEventListener("click", onClick, true);
+      clearHint?.();
+      cancelAnimationFrame(frame);
+      links.disconnect();
+      content.disconnect();
+      releaseTip();
+      block?.remove();
+    };
+  }
+  const banners = new Map();
   function remove(p) {
     const { host, status, list, clearHints } = cards.get(p);
     for (const clear of clearHints) clear?.();
     host.remove();
     if (!list.querySelector("[data-second-look-card]")) list.removeAttribute("data-second-look-list");
     if (!status.querySelector("[data-second-look-card]")) {
-      dismissHints.get(status)?.();
-      dismissHints.delete(status);
+      banners.get(status)?.();
+      banners.delete(status);
       status.removeAttribute("data-second-look-banner");
     }
     p.removeAttribute("data-second-look-original");
@@ -665,7 +874,7 @@ function install(parse, render, follow, styles, componentStyles) {
     if (!note) return;
     const host = document.createElement("div");
     host.setAttribute("data-second-look-card", "");
-    render(host, note, (action, draft) => follow(host, action, draft, lifetime.signal), componentStyles);
+    render(host, note, (action, draft) => follow(host, action, draft, lifetime.signal), componentStyles, clicks.record);
     p.after(host);
     p.setAttribute("data-second-look-original", "");
     const list = p.parentElement;
@@ -677,8 +886,10 @@ function install(parse, render, follow, styles, componentStyles) {
       hint(toggle, () => toggle.getAttribute("aria-expanded") === "true" ? "Collapse" : "Expand",
         toggle.querySelector(".toggle")),
       hint(copy, () => copy.getAttribute("aria-label")),
+      ...Array.from(host.shadowRoot.querySelectorAll(".action"), action =>
+        hint(action, () => action.getAttribute("aria-description"))),
     ];
-    if (!dismissHints.has(status)) dismissHints.set(status, hint(dismiss, () => "Dismiss warning"));
+    if (!banners.has(status)) banners.set(status, bindBanner(status, dismiss));
     cards.set(p, { host, raw, status, list, clearHints });
   }
   function scan(root) {
@@ -723,5 +934,5 @@ function install(parse, render, follow, styles, componentStyles) {
 }
 
 export function rendererExpression() {
-  return `(${install})(${parseNote},${renderCard},${followUp},${JSON.stringify(globalStyles)},${JSON.stringify(cardStyles)})`;
+  return `(${install})(${parseNote},${renderCard},${followUp},${JSON.stringify(globalStyles)},${JSON.stringify(cardStyles)},${clickStats})`;
 }

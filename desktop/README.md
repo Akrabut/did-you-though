@@ -8,7 +8,15 @@ Click the summary or press Enter or Space on it. The card opens upward from the 
 
 Hover over an icon or focus it with the keyboard to see its action. The chevron’s tooltip changes from **Expand** to **Collapse** when the card opens. The expanded footer keeps Codex’s original **Hook stats** icon and tooltip at the lower right. Pressing it gives immediate feedback while the native dialog opens. A banner shared with other hook warnings keeps Codex’s own button layout.
 
-The card and tooltips follow the app’s active theme, including custom fonts, sizes, colors and accents.
+The card and tooltips follow the app’s active theme, including custom fonts, sizes, colors and accents. The hints stay within the left and right edges of the card.
+
+### Button counts
+
+Open the native **Hook stats** icon on a Second Look warning to see **Second Look clicks** between Codex’s run totals and run history. The eight totals cover the three chat actions, copy, expand, collapse, dismiss and Hook stats itself. Opening this dialog counts immediately.
+
+The counts start when this feature is installed. They include mouse clicks and keyboard button activations, even if the requested action cannot finish. Hover, focus, Escape, programmatic clicks and redraws do not count. The totals span chats in this local Codex app profile. They contain only numbers under the fixed action names in the local storage key `second-look.button-clicks.v1`. No events, thread IDs, timestamps or content are recorded or sent. Clearing app storage clears the totals. If local storage is unavailable, the panel indicates that counts last for this window only.
+
+### Chat actions
 
 | Action | Destination |
 | --- | --- |

@@ -38,7 +38,7 @@ before(async () => {
 after(() => browser?.close());
 
 // Standalone host fixture. No real Codex navigations, messages or clipboard access.
-async function fixture(t, { message, width = 744, dark = true, extras = [], type = "electron" } = {}) {
+async function fixture(t, { message, width = 744, dark = true, extras = [], type = "electron", persistent = false } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 620 }, deviceScaleFactor: 2,
     reducedMotion: "reduce", colorScheme: dark ? "dark" : "light", offline: true });
   t.after(() => page.close());
@@ -46,6 +46,13 @@ async function fixture(t, { message, width = 744, dark = true, extras = [], type
   page.on("pageerror", e => errors.push(e.message));
   t.after(() => assert.deepEqual(errors, []));
   page.setDefaultTimeout(2400);
+  if (persistent) {
+    // Give the offline fixture an isolated non-opaque origin for localStorage.
+    await page.route("https://second-look.invalid/**", route => route.fulfill({
+      contentType: "text/html", body: "<!doctype html><title>Local fixture</title>",
+    }));
+    await page.goto("https://second-look.invalid/");
+  }
   await page.setContent(`<!DOCTYPE html><html class="${dark ? "dark" : "light"}" data-codex-window-type="${type}">
   <meta charset="utf-8"><style>
     * { box-sizing:border-box }
@@ -179,7 +186,7 @@ for (const [width, dark] of [[375, true], [640, false], [320, false]]) {
 
 for (const [label, key] of [["Chat in this session", "here"], ["New chat", "new"], ["Side chat", "side"]]) {
   test(label + " prepares the right draft without sending", async t => {
-    const { page, card, toggle } = await fixture(t);
+    const { page, card, toggle } = await fixture(t, { persistent: true });
     await toggle.click();
     await card.getByRole("button", { name: label }).click();
     const dest = key === "side" ? "[data-app-shell-docked-side-chat]" :
@@ -188,6 +195,10 @@ for (const [label, key] of [["Chat in this session", "here"], ["New chat", "new"
       ?.textContent.includes("FAILED (failures=1)"), dest);
     if (key === "side") assert.equal(await page.locator("main [role=textbox]").textContent(), "");
     assert.deepEqual(await page.evaluate(() => window.count), { new: +(key === "new"), side: +(key === "side"), sent: 0 });
+    const saved = await readClicks(page);
+    assert.equal(saved[key], 1);
+    assert.equal(saved.expand, 1);
+    assert.equal(Object.values(saved).reduce((a, b) => a + b), 2);
   });
 }
 
@@ -565,7 +576,8 @@ test("icon hints explain the actual action without overlaying the text or duplic
     await tooltip.waitFor();
     assert.equal(await tooltip.textContent(), label);
     const rect = await tooltip.boundingBox();
-    assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 360);
+    const banner = await page.locator("[role=status]").boundingBox();
+    assert.ok(rect.x >= banner.x + 7 && rect.y >= 0 && rect.x + rect.width <= banner.x + banner.width - 7);
     assert.equal(await tooltip.evaluate(e => e.matches(":popover-open")), true);
   }
   await expectHint(arrow, "Expand");
@@ -577,6 +589,8 @@ test("icon hints explain the actual action without overlaying the text or duplic
   await expectHint(copy, "Copy finding");
   assert.equal(await copy.getAttribute("title"), null);
   await expectHint(dismiss, "Dismiss warning");
+  await expectHint(card.locator(".action").first(), "Prepare a reply in the main chat. Review the draft before sending.");
+  await expectHint(card.locator(".action").last(), "Start a side chat with this finding. Review the draft before sending.");
   assert.equal(await stats.evaluate(b => getComputedStyle(b, "::after").content), "none");
   assert.ok((await stats.boundingBox()).width <= 32);
   await stats.hover();
@@ -610,3 +624,164 @@ test("keyboard focus and Escape control hints, including across a warning replac
   await card.waitFor({ state: "detached" });
   assert.equal(await tooltip.count(), 0);
 });
+
+const clicksKey = "second-look.button-clicks.v1";
+const readClicks = page => page.evaluate(key => JSON.parse(localStorage.getItem(key)), clicksKey);
+const clickSection = "[data-second-look-counts]";
+
+async function mountStats(page, { delay = 0, width = 600 } = {}) {
+  await page.evaluate(({ delay, width }) => {
+    const trigger = document.querySelector('button[aria-label="Hook stats"]');
+    trigger.setAttribute("aria-haspopup", "dialog");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.addEventListener("click", () => {
+      trigger.setAttribute("aria-controls", "hook-runs");
+      trigger.setAttribute("aria-expanded", "true");
+      const panel = document.createElement("div");
+      panel.id = "hook-runs";
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-labelledby", "hook-heading");
+      panel.style.cssText = `width:${width}px;height:460px;display:flex;flex-direction:column;overflow:hidden`;
+      const body = document.createElement("div");
+      body.style.cssText = "display:flex;flex-direction:column;height:100%";
+      const heading = document.createElement("h2");
+      heading.id = "hook-heading";
+      heading.textContent = "Hook stats";
+      body.append(heading);
+      panel.append(body);
+      document.body.append(panel);
+      setTimeout(() => {
+        const totals = document.createElement("div");
+        const count = document.createElement("span");
+        count.textContent = "Runs";
+        totals.append(count);
+        const history = document.createElement("div");
+        history.id = "history";
+        history.textContent = "Run history";
+        history.style.cssText = "min-height:0;flex:1;overflow-y:auto";
+        body.append(totals, history);
+      }, delay);
+    });
+  }, { delay, width });
+  return page.locator('button[aria-label="Hook stats"]');
+}
+
+test("real button activations count once across cards, rerenders and reloads, without collecting text", async t => {
+  const { page, card, toggle } = await fixture(t, { persistent: true, extras: [release] });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {} } });
+  });
+  assert.equal(await readClicks(page), null);
+  await card.locator(".copy-finding").hover();
+  await card.locator(".copy-finding").focus();
+  await card.locator(".copy-finding").evaluate(b => b.click());
+  assert.equal(await readClicks(page), null);
+  await card.locator(".copy-finding").click();
+  await toggle.press("Enter");
+  await toggle.press("Escape");
+  await page.locator("[data-second-look-card]").last().locator(".disclosure").click();
+  await page.locator("[data-second-look-card]").last().locator(".disclosure").click();
+  await page.evaluate(rendererExpression());
+  const stats = await mountStats(page, { delay: 40 });
+  await stats.click();
+  const clicks = page.locator(clickSection);
+  await clicks.waitFor();
+  assert.equal(await clicks.count(), 1);
+  assert.equal(await clicks.locator("header span").textContent(), "All chats on this device");
+  assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","2","0","1","0","0","1","1"]);
+  assert.equal(await clicks.evaluate(el => el.nextElementSibling.id), "history");
+  await page.evaluate(() => {
+    const stats = document.querySelector('button[aria-label="Hook stats"]');
+    stats.setAttribute("aria-expanded", "false");
+    stats.removeAttribute("aria-controls");
+    document.getElementById("hook-runs").remove();
+  });
+  await page.getByLabel("Dismiss hook warning").click();
+  const expected = { here: 0, expand: 2, new: 0, collapse: 1, side: 0, dismiss: 1, copy: 1, stats: 1 };
+  assert.deepEqual(await readClicks(page), expected);
+  assert.equal(await page.evaluate(() => localStorage.length), 1);
+  await page.reload();
+  assert.deepEqual(await readClicks(page), expected);
+});
+
+test("native stats remain usable with unavailable storage and a narrow window", async t => {
+  const { page, toggle } = await fixture(t, { width: 320 });
+  await page.evaluate(() => Object.defineProperty(window, "localStorage", {
+    get: () => { throw Error("storage disabled"); }, configurable: true,
+  }) && true);
+  const stats = await mountStats(page, { width: 280 });
+  await toggle.click();
+  await stats.click();
+  const clicks = page.locator(clickSection);
+  await clicks.waitFor();
+  assert.equal(await clicks.locator("header span").textContent(), "This window only");
+  assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","1","0","0","0","0","0","1"]);
+  assert.ok(await clicks.evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.ok((await page.locator("#history").boundingBox()).height > 60);
+  await page.evaluate(() => globalThis[Symbol.for("second-look.desktop")]());
+  assert.equal(await clicks.count(), 0);
+  assert.ok(await page.locator("#history").isVisible());
+});
+
+test("invalid local counts recover without affecting unrelated dialogs or controls", async t => {
+  const { page, card } = await fixture(t, { persistent: true });
+  await page.evaluate(key => {
+    localStorage.setItem(key, '{"here":-2,"stats":"7","side":3,"copy":2.2,"extra":"untrusted"}');
+    const unrelated = document.createElement("aside");
+    unrelated.setAttribute("role", "dialog");
+    unrelated.textContent = "Hook stats";
+    document.body.append(unrelated);
+  }, clicksKey);
+  await card.locator(".disclosure").click();
+  assert.deepEqual(await readClicks(page), {
+    here: 0, expand: 1, new: 0, collapse: 0, side: 3, dismiss: 0, copy: 0, stats: 0,
+  });
+  await page.evaluate(key => localStorage.setItem(key, "{"), clicksKey);
+  await card.locator(".disclosure").click();
+  assert.equal((await readClicks(page)).collapse, 1);
+  assert.equal(await page.locator(clickSection).count(), 0);
+});
+
+
+for (const width of [320, 780]) {
+  test(`native tooltip fits the card at ${width}px after movement and resizing`, async t => {
+    const { page, toggle } = await fixture(t, { width });
+    await toggle.click();
+    await page.evaluate(() => {
+      const stats = document.querySelector('button[aria-label="Hook stats"]');
+      const bounds = document.querySelector("aside").getBoundingClientRect();
+      const root = document.createElement("div");
+      root.setAttribute("data-radix-popper-content-wrapper", "");
+      root.style.cssText = `position:fixed;width:max-content;left:0;top:100px;transform:translateX(${bounds.right - 68}px)`;
+      const content = document.createElement("div");
+      content.style.cssText = "width:108px;padding:5px";
+      const label = document.createElement("span");
+      label.id = "native-tip";
+      label.setAttribute("role", "tooltip");
+      label.textContent = "Hook stats";
+      content.append(label);
+      root.append(content);
+      document.body.append(root);
+      stats.setAttribute("aria-describedby", label.id);
+    });
+    const tip = page.locator("[data-second-look-stats-tip]");
+    const banner = page.locator("aside");
+    await tip.waitFor();
+    async function fits() {
+      await page.waitForFunction(() => {
+        const rect = document.querySelector("[data-second-look-stats-tip]").getBoundingClientRect();
+        const box = document.querySelector("aside").getBoundingClientRect();
+        return rect.left >= box.left + 7 && rect.right <= box.right - 7;
+      });
+    }
+    await fits();
+    await tip.evaluate(el => { el.style.width = "144px"; });
+    await fits();
+    const box = await banner.boundingBox();
+    await tip.evaluate((el, x) => { el.parentElement.style.transform = `translateX(${x}px)`; }, box.x - 30);
+    await fits();
+    await page.locator('button[aria-label="Hook stats"]').evaluate(el => el.removeAttribute("aria-describedby"));
+    await tip.waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("tooltip").textContent(), "Hook stats");
+  });
+}
