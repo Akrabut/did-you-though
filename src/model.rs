@@ -28,6 +28,17 @@ pub struct Quote {
     pub quote: String,
 }
 
+/// A short introduction for an independent chat. Its anchor must be present
+/// in both the original user request and this sentence. Only the sentence
+/// reaches the card, never the source block or its identifier.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Context {
+    pub text: String,
+    pub source: String,
+    pub anchor: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Finding {
@@ -37,6 +48,8 @@ pub struct Finding {
     pub subject: String,
     pub summary: String,
     pub details: Vec<String>,
+    #[serde(default)]
+    pub context: Option<Context>,
     pub urgent: bool,
     pub evidence: Vec<Quote>,
 }
@@ -52,6 +65,7 @@ pub type Response = Result<Option<Finding>>;
 pub enum Verdict {
     Confirm,
     ConfirmUrgent,
+    ConfirmWithoutContext,
 }
 
 pub(crate) fn decode<T: serde::de::DeserializeOwned>(obj: Value) -> Result<Option<T>> {
@@ -193,9 +207,25 @@ extern "C" fn cancelled(_signal: libc::c_int) {
 
 type Result<T> = std::result::Result<T, &'static str>;
 
+#[derive(Clone, Copy)]
+pub enum ReviewKind {
+    Suggestion,
+    Maintenance,
+}
+
+impl ReviewKind {
+    pub fn effort(self) -> &'static str {
+        match self {
+            Self::Suggestion => "high",
+            Self::Maintenance => "medium",
+        }
+    }
+}
+
 /// Isolated for one assessment and its challenge. No daemon, history relay, or main-thread access.
 pub struct Reviewer {
     child: Child,
+    kind: ReviewKind,
     #[cfg(windows)]
     _job: std::os::windows::io::OwnedHandle,
     price_model: Option<String>,
@@ -251,7 +281,7 @@ fn disable_mcp(cmd: &mut Command, home: &Path) -> Result<()> {
     Ok(())
 }
 
-fn launch(cfg: &Settings, st: &Store, dir: &Path) -> Result<Child> {
+fn launch(cfg: &Settings, st: &Store, dir: &Path, kind: ReviewKind) -> Result<Child> {
     let executable = binary(cfg).ok_or("codex missing")?;
     let mut cmd = Command::new(&executable);
     let home = st.root.parent().ok_or("invalid home")?;
@@ -332,6 +362,10 @@ fn launch(cfg: &Settings, st: &Store, dir: &Path) -> Result<Child> {
         cmd.args(["--disable", feature]);
     }
     cmd.args(["--enable", "skip_host_skill_discovery"]);
+    cmd.args([
+        "-c",
+        &format!("model_reasoning_effort=\"{}\"", kind.effort()),
+    ]);
     for setting in [
         "suppress_unstable_features_warning=true",
         "project_doc_max_bytes=0",
@@ -343,7 +377,6 @@ fn launch(cfg: &Settings, st: &Store, dir: &Path) -> Result<Child> {
         "agents.enabled=false",
         "analytics.enabled=false",
         "history.persistence=\"none\"",
-        "model_reasoning_effort=\"medium\"",
         "notify=[]",
         "tui.notifications=false",
         "desktop.notifications-turn-mode=\"off\"",
@@ -409,7 +442,13 @@ impl Reviewer {
         }
         Err("unexpected events")
     }
-    pub fn open(cfg: &Settings, st: &Store, p: &Packet, deadline: Instant) -> Result<Self> {
+    pub fn open(
+        cfg: &Settings,
+        st: &Store,
+        p: &Packet,
+        deadline: Instant,
+        kind: ReviewKind,
+    ) -> Result<Self> {
         let slug = rx!(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,120}$");
         if !slug.is_match(&p.model) || !slug.is_match(&p.provider) {
             return Err("missing model or provider");
@@ -419,7 +458,7 @@ impl Reviewer {
         }
         let dir = st.root.join("reviewer");
         crate::state::ensure_dir(&dir).map_err(|_| "review workspace")?;
-        let mut child = launch(cfg, st, &dir)?;
+        let mut child = launch(cfg, st, &dir, kind)?;
         #[cfg(windows)]
         let job = crate::windows::job(&child).map_err(|_| {
             let _ = child.kill();
@@ -459,6 +498,7 @@ impl Reviewer {
         });
         let mut conn = Self {
             child,
+            kind,
             #[cfg(windows)]
             _job: job,
             price_model: cfg.direct_openai().then(|| p.model.clone()),
@@ -510,7 +550,13 @@ impl Reviewer {
         if self.deadline.saturating_duration_since(Instant::now()) < Duration::from_millis(800) {
             return Err("timeout");
         }
-        let started=self.call("turn/start",json!({"threadId":self.thread,"input":[{"type":"text","text":input}],"effort":"medium","outputSchema":schema}))?;
+        let started = self.call(
+            "turn/start",
+            json!({
+                "threadId":self.thread, "input":[{"type":"text","text":input}],
+                "effort": self.kind.effort(), "outputSchema":schema
+            }),
+        )?;
         let tid = started["turn"]["id"].as_str().ok_or("no turn")?;
         usage.launches += 1;
         let mut message = None;

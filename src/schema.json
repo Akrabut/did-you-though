@@ -1,14 +1,20 @@
 {
   "type":"object","additionalProperties":false,"required":["finding"],
-  "properties":{"finding":{"anyOf":[{"type":"null"},{"type":"string","enum":["confirm","confirm_urgent"]},{
+  "properties":{"finding":{"anyOf":[{"type":"null"},{"type":"string","enum":["confirm","confirm_urgent","confirm_without_context"]},{
     "type":"object","additionalProperties":false,
-    "required":["route","category","topic","subject","summary","details","urgent","evidence"],
+    "required":["route","category","topic","subject","summary","details","context","urgent","evidence"],
     "properties":{
       "route":{"type":"string","enum":["human","model"]},
       "category":{"type":"string","enum":["scope","release","verification","architecture","decision","side_effect","assumption","other"]},
       "topic":{"type":"string"},"subject":{"type":"string"},
       "summary":{"type":"string","description":"The key consequence in one short line. A human sees this before expanding."},
       "details":{"type":"array","items":{"type":"string"},"description":"Human only. One to three short Markdown bullet bodies with the supporting observation and a practical next check. Empty for private reminders."},
+      "context":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,
+        "required":["text","source","anchor"],"properties":{
+          "text":{"type":"string","description":"One neutral sentence describing the current task for a new chat, up to 180 characters."},
+          "source":{"type":"string","description":"The U block that states this goal."},
+          "anchor":{"type":"string","description":"A short, specific phrase found verbatim in both that request and your sentence."}
+        }}]},
       "urgent":{"type":"boolean"},
       "evidence":{"type":"array","items":{"type":"object","additionalProperties":false,
         "properties":{"id":{"type":"string"},"quote":{"type":"string"}},"required":["id","quote"]}}

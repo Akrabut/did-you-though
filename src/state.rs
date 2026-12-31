@@ -53,6 +53,8 @@ pub struct Memo {
     pub summary: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub details: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
     pub proof: Vec<String>,
     pub state: String,
     pub urgent: bool,

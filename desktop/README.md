@@ -16,7 +16,7 @@ Choose **Not useful** in the expanded action row to dismiss the finding and reco
 
 ### Button counts and usage
 
-Open the native **Hook stats** icon on a finding to see **Did You Though? · Clicks** between Codex’s run totals and run history. The nine totals cover the three chat actions, Not useful, copy, expand, collapse, dismiss and Hook stats itself. Opening this dialog counts immediately. Each **Not useful** click increments just its own button total. Use the next finding to check the count after closing the current one.
+Open the native **Hook stats** icon on a finding to see **Did You Though? · Clicks** between Codex’s run totals and run history. The eleven totals cover the four chat destinations, the chat options menu, Not useful, copy, expand, collapse, dismiss and Hook stats itself. Opening the menu and choosing a fork each count once. Only a fully inserted draft signals interest. Earlier totals carry over.
 
 ![Button totals from an isolated test profile.](../docs/screenshots/clicks.png)
 
@@ -29,10 +29,19 @@ The panel also loads [reviewer token totals and estimated API cost](../INSPECTIO
 | Action | Destination |
 | --- | --- |
 | Chat in this session | The composer under this finding |
-| New chat | A fresh chat via the sidebar’s New chat button |
+| New chat | A fresh chat via the sidebar’s New chat button, with a short introduction when available |
+| New chat ▾ → Fork this chat | A native copy of this conversation in the same workspace |
 | Side chat | A new side pane for this thread through its workspace tools or New tab page |
 
-A click writes “A side agent shared this finding.” followed by the quoted summary and details into the destination editor. Add a question or edit the text before sending. The draft contains no hidden transcript, original tool receipts or extra chat history. A new chat may need more context from you. Use `did-you-though why` for the original excerpts in this thread. The existing `did-you-though share` command explicitly asks the main model to recheck the newest open note.
+A click writes “A side agent shared this finding.” followed by the quoted summary and details into the destination editor. Add a question or edit the text before sending. The draft contains no hidden transcript or raw tool receipts. Use `did-you-though why` for the original excerpts in this thread. The existing `did-you-though share` command explicitly asks the main model to recheck the newest open note.
+
+![Choice of a short handoff or a fork with history.](../docs/screenshots/chat-options.png)
+
+**New chat** keeps its one-click behavior. Its chevron previews the task context and offers **Fork this chat**. Use the arrow keys to choose and Escape to close the menu. The reviewer can include one sentence about the task and an important constraint. The hook checks a short phrase against the cited user message and a second pass can discard the sentence. That check cannot guarantee every detail. Review the draft before sharing it.
+
+For a local or older warning, the card can use the visible chat title if the header and active sidebar entry identify the same conversation. Without a safe introduction, the quote stands alone. Context is omitted from Copy, current-chat, side-chat and fork drafts.
+
+**Fork this chat** chooses the native **Fork** or **Branch chat** action in the current workspace. It never selects a new worktree. The fork shares the conversation up to that point, and edits there can affect the very same files. The adapter checks for a different thread with matching history identifiers before pasting. If the control is unavailable or a destination cannot be verified, it skips insertion. A native fork may already have opened by then.
 
 The buttons use visible controls in the English desktop UI. They require a focused window and a single identifiable destination. Keep the sidebar visible for New chat. Codex may limit side chats. An automatic Codex suggestion is still an empty editor. If you already have text or an attachment, the add-on preserves it and offers the finding separately when the original card is still visible. Clicking elsewhere, typing or switching windows cancels a pending handoff. Nothing is sent automatically.
 

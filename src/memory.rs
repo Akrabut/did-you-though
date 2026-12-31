@@ -492,7 +492,13 @@ pub fn audit(
         || ready() && Memory::read(&store.root).is_ok_and(|current| current == reserved);
     let limit = deadline.min(Instant::now() + Duration::from_secs(12));
     // A separate ephemeral thread, not the assessment's transcript or its prior notes.
-    let Ok(mut reviewer) = crate::model::Reviewer::open(cfg, store, packet, limit) else {
+    let Ok(mut reviewer) = crate::model::Reviewer::open(
+        cfg,
+        store,
+        packet,
+        limit,
+        crate::model::ReviewKind::Maintenance,
+    ) else {
         return;
     };
     if !unchanged() {

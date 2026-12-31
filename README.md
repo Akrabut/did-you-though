@@ -6,7 +6,7 @@
 
 A second pair of eyes for Codex, inspired by [Claude Code’s You should know](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions). The plugin checks what Codex says against what happened in the chat. A finding appears in the conversation where it happened. The reviewer has its own completion notifications turned off.
 
-[Download a build](https://github.com/Akrabut/did-you-though/releases/latest) · [Install](#install) · [Upgrade from 0.3](MIGRATING.md) · [Desktop card](desktop/README.md) · [How it works](INSPECTION.md)
+[Download a build](https://github.com/Akrabut/did-you-though/releases/latest) · [Install](#install) · [Upgrade](MIGRATING.md) · [Desktop card](desktop/README.md) · [How it works](INSPECTION.md)
 
 ## What it catches
 
@@ -22,13 +22,23 @@ The CLI and standard desktop app show a text warning. The **optional macOS card*
 
 ![Collapsed warning showing one failed test, with expand, copy and close controls.](docs/screenshots/collapsed.png)
 
-Expand the card for up to three supporting points. **Chat in this session**, **New chat** and **Side chat** put an editable quote in the chosen composer. You decide whether to send it. **Not useful** closes the finding and gives similar suggestions less weight when memory is on. The × dismisses without rating it. The adapter keeps the launcher connected while Codex runs to [pass local feedback and usage totals](desktop/README.md#local-connection).
+Expand the card for up to three supporting points. Every chat action prepares an **editable draft**. You decide whether to send it.
+
+- **Chat in this session** and **Side chat** quote the finding where the conversation is already available.
+- **New chat** adds a one-sentence introduction when available. The reviewer writes it during the original check. Clicking the button costs no additional model tokens.
+- **New chat ▾ → Fork this chat** uses Codex’s native fork to keep the conversation history and current files. Only the finding goes into the new composer.
+
+![The New chat menu previews the task description and offers Fork this chat.](docs/screenshots/chat-options.png)
+
+Open the chevron to preview the introduction. A local warning or older card can use the verified title of the current chat. If neither is available, the draft contains just the quote. [How the handoff works](desktop/README.md#chat-actions)
+
+**Not useful** closes the finding and gives similar suggestions less weight when memory is on. The × dismisses without rating it. The adapter keeps the launcher connected while Codex runs to [pass local feedback and usage totals](desktop/README.md#local-connection).
 
 ### What did the reviews cost?
 
 Hook stats shows button counts, reviewer tokens and estimated API cost. These screenshots use sample conversations and counts.
 
-![Hook stats with nine local click counts, 29,030 reviewer tokens and an estimated API cost of $0.1636.](docs/screenshots/clicks.png)
+![Hook stats with eleven local click counts, 29,030 reviewer tokens and an estimated API cost of $0.1636.](docs/screenshots/clicks.png)
 
 **Your plan may include this usage at no additional charge.** The estimate uses [standard OpenAI API rates](https://developers.openai.com/api/docs/pricing/) for recognized models. Cached tokens are part of the input total and use the cached rate. The display identifies partial coverage when a provider, model or usage report is missing. [Pricing assumptions](INSPECTION.md#token-accounting)
 
@@ -73,7 +83,7 @@ Start a new session. In `/hooks` in the CLI or **Settings → Hooks** in the des
 
 **This build has not been tested on a live Windows system.** The release includes an unsigned Windows executable. The [verification notes](EVALUATION.md#windows) describe the Wine and PowerShell checks. It uses native PowerShell hooks and shows text warnings. The interactive card is macOS-only.
 
-1. Download `did-you-though-v0.4.0-windows-x86_64.zip` from [Releases](https://github.com/Akrabut/did-you-though/releases/latest). Extract the entire directory somewhere permanent.
+1. Download `did-you-though-v0.5.0-windows-x86_64.zip` from [Releases](https://github.com/Akrabut/did-you-though/releases/latest). Extract the entire directory somewhere permanent.
 2. In PowerShell, open the directory containing this README and run `.\install.ps1`. To build from a source checkout instead, install Rust 1.91 or newer and the Windows build tools, then run `.\install.ps1 -FromSource`.
 3. Start a new Codex session. Review the four hooks in `/hooks` or **Settings → Hooks** and submit `did-you-though status`. Local checks are the default.
 
@@ -87,7 +97,7 @@ If you use Codex inside WSL, follow the Linux instructions inside that environme
 
 ### Turn on the independent reviewer
 
-**Model review is opt-in.** It uses the active model when available and sends selected visible conversation text, including tool inputs and results, to a separate Codex request. It uses your account and can add several seconds at the end of a turn. Enable it only for conversations you can send to the selected destination.
+**Model review is opt-in.** It uses the active model when available and sends selected visible conversation text, including tool inputs and results, to a separate Codex request. The reviewer requests **High** reasoning effort for suggestions and confirmation, and **Medium** for occasional memory cleanup. Your main chat keeps its own settings. Review uses your account and can add several seconds at the end of a turn. Enable it only for conversations you can send to the selected destination.
 
 For a standard direct OpenAI setup on macOS or Linux, run this once in the package directory.
 
@@ -110,7 +120,7 @@ Use these exact messages in the chat. Ordinary replies, including bare numbers, 
 | `did-you-though known` | Mark the topic as understood. |
 | `did-you-though dismiss` | Close the note without a survey. Repeated dismissals slow down ordinary interruptions. |
 | `did-you-though off` or `did-you-though on` | Mute or resume checks for this conversation. |
-| `did-you-though status` | Show this chat’s mode, counts, reviewer tokens, estimated API cost and latest outcome. |
+| `did-you-though status` | Show this chat’s mode, reviewer effort, counts, reviewer tokens, estimated API cost and latest outcome. |
 | `did-you-though usage` | Show reviewer token and cost totals for this local profile. |
 | `did-you-though memory` | Inspect local priorities and the automatic check counter. |
 | `did-you-though memory clear` | Clear learned priorities and feedback totals. |

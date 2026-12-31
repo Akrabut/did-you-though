@@ -1,6 +1,6 @@
 {
   "name": "did-you-though",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Catch claims that disagree with test results, PR status or your instructions. Optional model review can flag missed requirements while Codex is still working.",
   "hooks": "./hooks/hooks.json",
   "interface": {

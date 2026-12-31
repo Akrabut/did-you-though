@@ -1,4 +1,17 @@
-# Upgrading from Second Look 0.3
+# Upgrading Did You Though?
+
+## From 0.4
+
+Keep your existing profile. The plugin ID, marketplace name, settings, click counts, usage and preference files are unchanged.
+
+1. Finish active turns. If you installed the optional macOS card, run `node desktop/full-width.mjs remove` from your current package first.
+2. Run `codex plugin remove did-you-though@did-you-though-local` and `codex plugin marketplace remove did-you-though-local`. Keep the data directory.
+3. Extract the [new release](https://github.com/Akrabut/did-you-though/releases/latest) into a stable directory, or update the Git checkout and rebuild. Follow the [installation instructions](README.md#install) to register it. Your previous model opt-in carries over. Skip setup if you are keeping the same provider.
+4. Review the four hooks in a fresh session. On macOS, [install the new desktop card](desktop/README.md#install-or-remove) from the new package if you use Full Width. Relaunch through Full Width.
+
+The new reviewer requests High effort for suggestions and confirmation. A previously generated warning can lack a task introduction. Starting a fresh chat from it uses the source title when available.
+
+## From Second Look 0.3
 
 The project is now **Did You Though?** The old GitHub links redirect, but Codex identifies a plugin by its marketplace and plugin IDs. Installing both versions would run two sets of hooks.
 

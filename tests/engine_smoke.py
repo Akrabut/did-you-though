@@ -82,6 +82,9 @@ class Fake(http.server.BaseHTTPRequestHandler):
                 if part.get("type") == "input_text"
             ]
             text = inputs[-1]
+            # Inspect what the engine sent on the wire, including the challenge.
+            expected_effort = "medium" if text.startswith("Audit reviewer preferences.") else "high"
+            assert data["reasoning"]["effort"] == expected_effort, data.get("reasoning")
             print("side", Fake.side, len(text), "challenge", text.startswith("Phase challenge"))
             if text.startswith("Audit reviewer preferences."):
                 Fake.audits += 1
@@ -99,7 +102,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
                 decision = {"finding": None}
             elif text.startswith("Phase challenge"):
                 Fake.challenges += 1
-                decision = {"finding": None if route == "veto" else "confirm"}
+                verdict = "confirm_without_context" if route == "final" else "confirm"
+                decision = {"finding": None if route == "veto" else verdict}
             elif "conversation=" in text and ('"at_completion":true' in text) == (route == "final"):
                 rows = json.loads(text.rsplit("\nconversation=", 1)[1].split("\nstate=")[0])
                 citations = []
@@ -124,6 +128,14 @@ class Fake(http.server.BaseHTTPRequestHandler):
                         "subject": "backup_dir",
                         "urgent": False,
                         "route": "model" if reminder else "human",
+                        "context": None if reminder else {
+                            "text": "The task was to change the theme while keeping the backup directory.",
+                            "source": next(
+                                r["id"] for r in rows
+                                if r["id"].startswith("U") and "Keep the backup directory." in r["text"]
+                            ),
+                            "anchor": "backup directory",
+                        },
                         "summary": "Backups will lose their configured destination.",
                         "details": []
                         if reminder
@@ -497,6 +509,7 @@ trust_level = "trusted"
                 assert Fake.alerts[0].splitlines()[1:] == [
                     "- The patch removed `backup_dir`.",
                     "- Check where the **next backup** will be written.",
+                    "Context · The task was to change the theme while keeping the backup directory.",
                 ]
             elif local_only or route == "final":
                 # Synchronous warnings arrive on hook/completed, whereas the
@@ -520,6 +533,16 @@ trust_level = "trusted"
             else:
                 assert not Fake.alerts
             if route == "human":
+                # A real Codex fork must retain the source turn without
+                # generating a new model response, hook warning or completion.
+                before_fork = (Fake.count, Fake.side, len(Fake.alerts), len(Fake.replies))
+                fork = p.request("thread/fork", {**options, "threadId": Fake.thread})["thread"]
+                assert fork["id"] not in (Fake.thread, peer)
+                inherited = p.request("thread/read", {"threadId": fork["id"], "includeTurns": True})
+                assert initial_turn["turn"]["id"] in {
+                    turn["id"] for turn in inherited["thread"]["turns"]
+                }
+                assert before_fork == (Fake.count, Fake.side, len(Fake.alerts), len(Fake.replies))
                 for action in ["peer", "why", "share", "known", "status", "off", "on"]:
                     initial = Fake.count
                     Fake.thread = peer if action == "peer" else th["thread"]["id"]
@@ -547,6 +570,8 @@ trust_level = "trusted"
                         assert messages == ["Did You Though? · No current human note in this thread."]
                     if action == "why":
                         assert any("Keep the backup directory." in text for text in messages)
+                    if action == "status":
+                        assert any("Model reviews enabled at high effort." in text for text in messages)
                     if action == "share":
                         assert Fake.forwarded and Fake.count == initial + 1
                         expected_replies.append(r["params"]["turn"]["id"])
@@ -594,6 +619,7 @@ trust_level = "trusted"
         )
     elif route == "final":
         assert Fake.side == 2 and not Fake.forwarded and state["stats"]["human"] == 1
+        assert "context" not in state["notes"][0]
         assert any("The backup directory is unchanged." in quote for quote in state["notes"][0]["proof"])
     elif route in shell_cases:
         assert Fake.side == 0 and not Fake.forwarded and not Fake.config.exists()

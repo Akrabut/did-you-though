@@ -13,6 +13,8 @@ import { attach } from "./bridge.mjs";
 
 const legacy = "Second Look · The answer says tests passed. The latest recognized unittest run reported “FAILED (failures=1)”. Check the rerun before relying on it.";
 const release = "Did You Though? · Customers still can’t use the new export.\n- Revision `817` is live, but the flag is **off** for customer accounts.\n- Confirm access with a customer account before announcing the release.";
+const context = "The goal was to verify that all customers could export their invoices after the rollout.";
+const withContext = release + "\nContext · " + context;
 const chrome = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const out = process.env.DID_YOU_THOUGH_PREVIEWS;
 let browser, testWarning;
@@ -61,7 +63,7 @@ async function fixture(t, { message, width = 744, dark = true, extras = [], type
     * { box-sizing:border-box }
     body { background:${dark ? "#282333" : "#fff"}; margin:0; color:${dark ? "#f1eff8" : "#25242a"};
       font:14px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif }
-    .fixture { background:inherit; padding:20px }
+    .fixture { background:inherit; padding:20px; --color-background-elevated: ${dark ? "#363140" : "#fff"} }
     [role=status] { border-radius:18px; border:1px solid #ffffff25; display:flex; gap:10px;
       background:#373040; padding:16px; align-items:center }
     .content { flex:1; min-width:0 }
@@ -345,7 +347,8 @@ test("untrusted formatting never creates an active element or command", async t 
   const { card, toggle } = await fixture(t, { message });
   await toggle.click();
   assert.equal(await card.locator("a, img, iframe, script, form").count(), 0);
-  assert.equal(await card.locator("button").count(), 6);
+  assert.equal(await card.locator("button").count(), 9);
+  assert.equal(await card.locator("button:visible").count(), 7);
   assert.equal(await card.locator("code").textContent(), "<button>");
   assert.match(await card.locator("li").first().textContent(), /onerror/);
   for (const m of ["A note", "Did You Though? · status", release + "\nOther text",
@@ -720,7 +723,7 @@ test("real button activations count once across cards, rerenders and reloads, wi
   await clicks.waitFor();
   assert.equal(await clicks.count(), 1);
   assert.equal(await clicks.locator("header span").textContent(), "All chats on this device");
-  assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","2","1","0","1","0","0","0","1"]);
+  assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","2","1","0","1","0","0","0","1","0","0"]);
   assert.equal(await clicks.evaluate(el => el.nextElementSibling.id), "history");
   await page.evaluate(() => {
     const stats = document.querySelector('button[aria-label="Hook stats"]');
@@ -729,7 +732,7 @@ test("real button activations count once across cards, rerenders and reloads, wi
     document.getElementById("hook-runs").remove();
   });
   await page.getByLabel("Dismiss hook warning").click();
-  const expected = { here: 0, expand: 2, new: 0, collapse: 1, side: 0, dismiss: 1, copy: 1, stats: 1, notUseful: 0 };
+  const expected = { here: 0, expand: 2, new: 0, collapse: 1, side: 0, dismiss: 1, copy: 1, stats: 1, notUseful: 0, fork: 0, options: 0 };
   assert.deepEqual(await readClicks(page), expected);
   assert.equal(await page.evaluate(() => localStorage.length), 1);
   await page.reload();
@@ -747,7 +750,7 @@ test("native stats remain usable with unavailable storage and a narrow window", 
   const clicks = page.locator(clickSection);
   await clicks.waitFor();
   assert.equal(await clicks.locator("header span").textContent(), "This window only");
-  assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","1","0","0","0","0","0","0","1"]);
+  assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","1","0","0","0","0","0","0","1","0","0"]);
   assert.ok(await clicks.evaluate(el => el.scrollWidth <= el.clientWidth));
   assert.ok((await page.locator("#history").boundingBox()).height > 60);
   await page.evaluate(() => globalThis[Symbol.for("did-you-though.desktop")]());
@@ -766,7 +769,7 @@ test("invalid local counts recover without affecting unrelated dialogs or contro
   }, clicksKey);
   await card.locator(".disclosure").click();
   assert.deepEqual(await readClicks(page), {
-    here: 0, expand: 1, new: 0, collapse: 0, side: 3, dismiss: 0, copy: 0, stats: 0, notUseful: 0,
+    here: 0, expand: 1, new: 0, collapse: 0, side: 3, dismiss: 0, copy: 0, stats: 0, notUseful: 0, fork: 0, options: 0,
   });
   await page.evaluate(key => localStorage.setItem(key, "{"), clicksKey);
   await card.locator(".disclosure").click();
@@ -938,6 +941,7 @@ test("the next Hook stats panel shows the discarded finding once and reads profi
   assert.deepEqual(values, {
     "Chat in this session": "0", "New chat": "0", "Side chat": "0", "Copy finding": "0",
     "Expand": "2", "Collapse": "0", "Dismiss warning": "0", "Not useful": "1", "Hook stats": "1",
+    "Fork chat": "0", "Chat options": "0",
   });
   assert.ok(await section.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
   if (out) {
@@ -1007,4 +1011,320 @@ test("a partial editor paste is not a positive preference", async t => {
   await card.locator("textarea").waitFor();
   assert.deepEqual(signals,[]);
   assert.equal((await readClicks(page)).here,1);
+});
+
+// Native thread identity, title menu and composer lifecycle. The menu also
+// offers a different worktree, which must never be selected.
+async function branchFixture(page, mode = "direct") {
+  await page.evaluate(mode => {
+    const root = document.querySelector("#root");
+    const main = root.querySelector("main");
+    const marker = document.createElement("div");
+    root.dataset.appShellActivePage = "true";
+    marker.dataset.aboveComposerConversationId = "thread-source";
+    marker.dataset.historyMessageId = "msg_source_2027";
+    root.insertBefore(marker, main);
+    const thread = document.createElement("div");
+    thread.textContent = "Export verification";
+    thread.dataset.sidebarArchiveThreadId = "thread-source";
+    thread.dataset.appActionSidebarThreadActive = "true";
+    thread.dataset.appActionSidebarThreadTitle = thread.textContent;
+    root.prepend(thread);
+    const trigger = root.querySelector("#menu");
+    trigger.textContent = thread.textContent;
+    window.branch = { worktree:0, fork:0, pasted:0 };
+    trigger.onpointerdown = () => {
+      const menus = [];
+      const close = () => {
+        for (const m of menus) m.remove();
+        trigger.setAttribute("aria-expanded","false");
+        main.removeAttribute("aria-hidden");
+      };
+      function menu(parent, id) {
+        const el = document.createElement("div");
+        el.setAttribute("role", "menu");
+        el.id = id;
+        if (mode !== "unlinked") parent.setAttribute("aria-controls",id);
+        parent.setAttribute("aria-expanded","true");
+        el.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+        document.body.append(el);
+        menus.push(el);
+        return el;
+      }
+      function item(outer, label, onclick) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.setAttribute("role", "menuitem");
+        button.textContent = label;
+        button.onclick = onclick;
+        outer.append(button);
+        return button;
+      }
+      function fork() {
+        window.branch.fork++;
+        close();
+        const next = main.querySelector("[data-codex-composer-root]").cloneNode(true);
+        const editor = next.querySelector("[role=textbox]");
+        editor.innerHTML = mode === "occupied" ? "<p>My draft</p>" : "<p><br></p>";
+        editor.addEventListener("paste", () => window.branch.pasted++);
+        editor.addEventListener("keydown", e => { if (e.key === "Enter") window.count.sent++; });
+        window.source = main;
+        main.remove();
+        setTimeout(() => {
+          const footer = document.createElement("div");
+          footer.dataset.threadScrollFooter = "";
+          marker.dataset.aboveComposerConversationId = mode === "original" ? "thread-source" : "thread-branch";
+          if (mode === "unrelated") marker.dataset.historyMessageId = "msg_unrelated_9999";
+          thread.dataset.sidebarArchiveThreadId = marker.dataset.aboveComposerConversationId;
+          footer.append(next);
+          root.append(footer);
+          if (mode === "cancel") document.body.dataset.cancelNow = "true";
+        }, 50);
+      }
+      const outer = menu(trigger, "actions");
+      main.setAttribute("aria-hidden","true");
+      if (mode === "nested") {
+        const sub = item(outer,"Branch chat",() => {
+          const inner = menu(sub,"branch-choices");
+          item(inner,"Branch chat in a new worktree",() => window.branch.worktree++);
+          item(inner,"Branch chat in the same worktree",fork);
+        });
+        sub.setAttribute("aria-haspopup","menu");
+      } else {
+        item(outer,"Branch chat in a new worktree",() => window.branch.worktree++);
+        if (mode !== "missing") item(outer,"Fork",fork);
+        if (mode === "duplicate") item(outer,"Fork",fork);
+      }
+    };
+  }, mode);
+}
+
+test("only a fresh chat gets the reviewed introduction, quoted before the finding", async t => {
+  assert.equal(parseNote(withContext).context, context);
+  const { page, card, toggle } = await fixture(t, { message:withContext, persistent:true });
+  await toggle.click();
+  await card.getByRole("button", {name:"New chat",exact:true}).click();
+  const target = page.locator("[data-composer-placement=home] [role=textbox]");
+  await page.waitForFunction(() => document.querySelector("[data-composer-placement=home] [role=textbox]")?.textContent.includes("Revision"));
+  const text = await target.innerText();
+  assert.ok(text.startsWith("A side agent shared this finding."));
+  assert.ok(text.includes("> " + context) && text.indexOf(context) < text.indexOf("Customers still"));
+  assert.equal(text.split(context).length,2);
+  assert.equal((await readClicks(page)).new,1);
+  assert.equal((await readClicks(page)).options,0);
+  assert.equal((await page.evaluate(() => window.count)).sent,0);
+});
+
+for (const destination of ["Chat in this session","Side chat"]) {
+  test(destination + " gets the quote without repeating the task or changing Copy", async t => {
+    const {page,card,toggle} = await fixture(t,{message:withContext});
+    await page.evaluate(() => {
+      Object.defineProperty(navigator,"clipboard",{value:{writeText:async txt=>{window.copied=txt;}}});
+    });
+    await card.locator(".copy-finding").click();
+    assert.equal(await page.evaluate(()=>window.copied),release.slice("Did You Though? · ".length));
+    await toggle.click();
+    await card.getByRole("button",{name:destination,exact:true}).click();
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll("[role=textbox]")).some(t=>t.textContent.includes("Revision")));
+    const text=(await page.getByRole("textbox").allTextContents()).join("");
+    assert.ok(text.includes("A side agent shared this finding.")&&!text.includes(context));
+  });
+}
+
+test("only the exact visible title can supply context for a local or legacy finding", async t => {
+  const {page,card,toggle}=await fixture(t);
+  await branchFixture(page);
+  await toggle.click();
+  const options = card.getByRole("button",{name:"Chat options"});
+  await options.click();
+  const note = card.locator(".choice-note").first();
+  assert.equal(await note.textContent(),"Previous chat · Export verification");
+  await page.keyboard.press("Escape");
+  await page.evaluate(()=>document.querySelector("[data-app-action-sidebar-thread-active]").dataset.sidebarArchiveThreadId="different");
+  await options.click();
+  assert.equal(await note.textContent(),"Start fresh with just this finding.");
+  await page.keyboard.press("Escape");
+  await page.evaluate(()=>{
+    const row=document.querySelector("[data-app-action-sidebar-thread-active]");
+    row.dataset.sidebarArchiveThreadId="thread-source";
+    document.querySelector("#menu").textContent=row.dataset.appActionSidebarThreadTitle="Authorization API_TOKEN=never-share";
+  });
+  await options.click();
+  assert.equal(await note.textContent(),"Start fresh with just this finding.");
+});
+
+for (const width of [320, 744]) {
+  test("split button menu fits the card, supports keyboard navigation and Escape at "+width, async t=>{
+    const {page,card,toggle,shot}=await fixture(t,{width,message:withContext,persistent:true});
+    await toggle.click();
+    const options=card.getByRole("button",{name:"Chat options"});
+    await options.press("ArrowUp");
+    const menu=card.getByRole("menu");
+    const fork=menu.getByRole("menuitem",{name:"Fork this chat"});
+    assert.equal(await fork.evaluate(e=>e.matches(":focus")),true);
+    await page.keyboard.press("Home");
+    assert.equal(await menu.getByRole("menuitem",{name:"New chat"}).evaluate(e=>e.matches(":focus")),true);
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await fork.evaluate(e=>e.matches(":focus")),true);
+    const m=await menu.boundingBox(), b=await page.locator("aside").boundingBox();
+    assert.ok(m.x>=b.x && m.x+m.width<=b.x+b.width && m.y>=0 && m.y+m.height<=620);
+    assert.ok(await menu.evaluate(e=>e.scrollWidth<=e.clientWidth));
+    await page.keyboard.press("Escape");
+    assert.equal(await options.getAttribute("aria-expanded"),"false");
+    assert.equal(await toggle.getAttribute("aria-expanded"),"true");
+    await options.click();
+    await page.mouse.move(0,0);
+    await menu.waitFor();
+    await options.click();
+    assert.equal(await menu.count(),0);
+    await options.click();
+    await menu.waitFor();
+    await page.mouse.click(width-4,5);
+    assert.equal(await menu.count(),0);
+    assert.equal((await readClicks(page)).options,3);
+    assert.equal((await readClicks(page)).new,0);
+    assert.equal((await readClicks(page)).fork,0);
+    if (out && width===744) {
+      await page.evaluate(()=>document.querySelector(".fixture").style.paddingTop="100px");
+      await options.click();
+      await page.mouse.move(0,0);
+      await menu.waitFor();
+      await shot("chat-options");
+    }
+  });
+}
+
+for (const mode of ["direct", "nested"]) {
+  test("native "+mode+" fork carries the original history, preserves the source draft and never sends", async t=>{
+    const {page,card,toggle}=await fixture(t,{message:withContext,persistent:true});
+    await branchFixture(page,mode);
+    await page.locator("main [role=textbox]").fill("My source draft");
+    await toggle.click();
+    await card.locator(".chat-options").click();
+    await card.getByRole("menuitem",{name:"Fork this chat"}).click();
+    await page.waitForFunction(()=>window.branch.pasted===1);
+    const result=await page.evaluate(()=>({original:window.source.querySelector("[role=textbox]").textContent,
+      value:document.querySelector("[role=textbox]").textContent,...window.branch,...window.count}));
+    assert.equal(result.original,"My source draft");
+    assert.ok(result.value.includes("Revision")&&!result.value.includes(context));
+    assert.equal(result.worktree+result.new+result.side+result.sent,0);
+    assert.equal(result.fork,1);
+    const saved=await readClicks(page);
+    assert.deepEqual([saved.options,saved.fork,saved.new],[1,1,0]);
+  });
+}
+
+for (const mode of ["missing","duplicate","unlinked","occupied","unrelated","original","cancel"]) {
+  test("fork refuses "+mode+" destinations, never falls back to another chat or trains memory",async t=>{
+    const {page,card,toggle,signals}=await fixture(t,{bridge:true});
+    await branchFixture(page,mode);
+    await toggle.click();
+    await card.locator(".chat-options").click();
+    await card.getByRole("menuitem",{name:"Fork this chat"}).click();
+    if (["missing","duplicate","unlinked"].includes(mode)) {
+      await card.locator(".feedback textarea").waitFor();
+      assert.equal(await page.evaluate(()=>window.branch.fork),0);
+    } else {
+      await page.waitForFunction(()=>window.branch.fork && document.querySelector("[role=textbox]"));
+      if(mode==="cancel") await page.mouse.click(735,4);
+      await page.waitForTimeout(340);
+      if(mode==="unrelated" || mode==="original") await page.mouse.click(735,4);
+    }
+    assert.deepEqual(await page.evaluate(()=>[window.count.new,window.count.side,window.count.sent,window.branch.worktree,window.branch.pasted]),[0,0,0,0,0]);
+    assert.equal(await page.locator("[role=textbox]").textContent(),mode==="occupied"?"My draft":"");
+    assert.equal(signals.length,0);
+  });
+}
+
+test("the fork click is only a positive preference once the entire quote lands",async t=>{
+  const {page,card,toggle,signals,home}=await fixture(t,{bridge:true});
+  await branchFixture(page);
+  await toggle.click();
+  await card.locator(".chat-options").click();
+  assert.ok(!signals.length);
+  await card.getByRole("menuitem",{name:"Fork this chat"}).click();
+  await waitForScore(home,1);
+  assert.equal(signals.length,1);
+  assert.match(signals[0],/^chat [a-f0-9]{24}$/);
+});
+
+for (const width of [320, 744]) {
+  test("separate warnings stack without overlaying each other or their native text at " + width, async t => {
+    const { page } = await fixture(t, { width, message: withContext, extras: [testWarning, "Another hook"] });
+    const cards = page.locator("[data-did-you-though-card]");
+    for (let mount = 0; mount < 2; mount++) {
+      if (mount) await page.evaluate(rendererExpression());
+      assert.equal(await cards.count(), 2);
+      for (const card of await cards.all()) await card.locator(".disclosure").click();
+      const metrics = await page.evaluate(() => {
+        const root = document.querySelector(".messages");
+        const [a, b] = root.querySelectorAll("[data-did-you-though-card]");
+        const visible = Array.from(root.querySelectorAll("p")).filter(p=>p.getClientRects().length);
+        const bounds = el => el.getBoundingClientRect();
+        const end = card => bounds(card.shadowRoot.querySelector(".actions")).bottom;
+        return {
+          paragraphs: visible.map(e=>e.textContent),
+          gap: bounds(b).top - Math.max(end(a), bounds(a).bottom),
+          after: bounds(visible[0]).top - Math.max(end(b), bounds(b).bottom),
+          width:root.scrollWidth-root.clientWidth,
+          fixed: [a,b].some(card=>["fixed","absolute"].includes(getComputedStyle(card).position)),
+        };
+      });
+      assert.deepEqual(metrics.paragraphs, ["Another hook"]);
+      assert.ok(metrics.gap >= 0 && metrics.after >= 0 && !metrics.fixed && metrics.width <= 1, JSON.stringify(metrics));
+    }
+    await cards.last().locator(".chat-options").click();
+    await cards.last().evaluate(el=>el.previousElementSibling.remove());
+    assert.equal(await cards.count(), 1);
+    assert.equal(await page.locator(".chat-menu:popover-open").count(), 0);
+    assert.equal(await page.locator(".messages p:visible").count(), 1);
+    assert.equal(await page.locator("[data-did-you-though-original]").count(), 1);
+  });
+}
+
+
+test("a cached source page loses its open menu immediately on switching chats", async t => {
+  const {page,card,toggle} = await fixture(t,{message:withContext});
+  await branchFixture(page);
+  await toggle.click();
+  await card.locator(".chat-options").click();
+  const menu=card.getByRole("menu");
+  assert.equal(await menu.isVisible(), true);
+  await page.evaluate(() => { document.querySelector("#root").dataset.appShellActivePage = "false"; });
+  assert.equal(await card.locator(".chat-menu:popover-open").count(), 0);
+  assert.equal(await card.locator(".chat-options").getAttribute("aria-expanded"), "false");
+  await page.evaluate(() => { document.querySelector("#root").dataset.appShellActivePage = "true"; });
+  assert.equal(await menu.isVisible(), false);
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+});
+
+test("choosing the menu’s fresh chat option shares only its preview and the finding", async t => {
+  const {page,card,toggle} = await fixture(t,{message:withContext,persistent:true});
+  await branchFixture(page);
+  await toggle.click();
+  await card.locator(".chat-options").click();
+  const choice=card.getByRole("menuitem",{name:"New chat"});
+  assert.equal(await choice.locator(".choice-note").textContent(),context);
+  await choice.click();
+  await page.waitForFunction(() => document.querySelector("[data-composer-placement=home] [role=textbox]")?.textContent.includes("Revision"));
+  const text=await page.locator("[data-composer-placement=home] [role=textbox]").innerText();
+  assert.ok(text.includes("> "+context) && !text.includes("Export verification"));
+  assert.deepEqual(await page.evaluate(()=>[window.count.sent,window.branch.fork]),[0,0]);
+  const counts=await readClicks(page);
+  assert.deepEqual([counts.new,counts.fork,counts.options],[1,0,1]);
+});
+
+test("a confirmed model finding with task context still matches the feedback receipt", async t => {
+  const {page,card,toggle,signals,home} = await fixture(t,{message:withContext,bridge:true});
+  const path=join(home,"did-you-though","thread-"+createHash("sha256").update("test").digest("hex").slice(0,24)+".json");
+  const state=JSON.parse(readFileSync(path,"utf8"));
+  const note=parseNote(withContext);
+  Object.assign(state.notes[0],note);
+  writeFileSync(path,JSON.stringify(state),{mode:0o600});
+  await toggle.click();
+  await card.getByRole("button",{name:"New chat",exact:true}).click();
+  await waitForScore(home,1);
+  const expected=createHash("sha256").update(withContext.slice("Did You Though? · ".length)).digest("hex").slice(0,24);
+  assert.deepEqual(signals,["chat "+expected]);
+  assert.ok(!readFileSync(join(home,"did-you-though","memory.json"),"utf8").includes(context));
 });

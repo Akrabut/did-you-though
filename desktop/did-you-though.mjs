@@ -4,7 +4,7 @@
 export function parseNote(raw) {
   // A conversation can still contain a warning saved before the rename.
   const prefix = raw.startsWith("Second Look · ") ? "Second Look · " : "Did You Though? · ";
-  if (!raw.startsWith(prefix) || raw.length > 1600) return null;
+  if (!raw.startsWith(prefix) || raw.length > 1800) return null;
   const [summary, ...lines] = raw.slice(prefix.length).split(/\r?\n/);
   if (lines.length === 0) {
     // Existing sessions may still be pinned to the previous local hook.
@@ -40,11 +40,15 @@ export function parseNote(raw) {
     return null;
   }
   // Ignore status replies, "why" transcripts, private reminders and other hooks.
-  if (lines.length > 3 || !lines.every(line => line.startsWith("- "))) return null;
+  const label = "Context · ";
+  const context = lines.at(-1)?.startsWith(label) ? lines.pop().slice(label.length) : null;
+  if (!lines.length || lines.length > 3 || !lines.every(line => line.startsWith("- "))) return null;
   const details = lines.map(line => line.slice(2));
   const ok = (s, max) => s.length > 0 && [...s].length <= max && s.trim() === s &&
     !/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/u.test(s);
-  return ok(summary, 120) && details.every(s => ok(s, 180)) ? { summary, details } : null;
+  if (!ok(summary, 120) || !details.every(s => ok(s, 180))) return null;
+  if (context === null) return { summary, details };
+  return ok(context, 180) ? { summary, details, context } : null;
 }
 
 // One bounded set of totals per local app profile. No thread identifiers,
@@ -55,6 +59,7 @@ function clickStats(report) {
     here: "Chat in this session", expand: "Expand", copy: "Copy finding",
     new: "New chat", collapse: "Collapse", notUseful: "Not useful",
     side: "Side chat", dismiss: "Dismiss warning", stats: "Hook stats",
+    fork: "Fork chat", options: "Chat options",
   };
   let persistent = true;
   const totals = Object.fromEntries(Object.keys(labels).map(name => [name, 0]));
@@ -172,6 +177,8 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
     notUseful: "M16 14V4H6.8a2 2 0 0 0-1.9 1.45l-1.8 6A2 2 0 0 0 5 14h5l-.7 4.6a1.9 1.9 0 0 0 3.5 1.3L16 14Zm0-10h3a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-3",
     here: "M20 12a8 8 0 0 1-8 8H4l1.8-4A8 8 0 1 1 20 12Z M8.5 11h7 M8.5 14.5h4",
     new: "M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5 M10 14l.5-3.5L18 3a2.1 2.1 0 0 1 3 3l-7.5 7.5Z",
+    fork: "M6 8v8M6 14h5a7 7 0 0 0 7-6M15.5 5.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M3.5 5.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0m0 13a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0",
+    options: "m6 9 6 6 6-6",
     side: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M13.5 4v16 M16.5 8h1.5 M16.5 11h1.5",
   };
   function icon(name) {
@@ -213,7 +220,25 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
   const feedback = node("div", "feedback");
   feedback.hidden = true;
   const finding = [note.summary, ...note.details.map(s => "- " + s)];
-  const draft = ["A side agent shared this finding.", "", ...finding.map(s => "> " + s)].join("\n");
+  const draft = context => ["A side agent shared this finding.", "",
+    ...(context ? ["> " + context, ">"] : []), ...finding.map(s => "> " + s)].join("\n");
+  // A local rule has no model summary. Fall back only to the visible title
+  // of this same thread, never another pane's title or the transcript.
+  function introduction() {
+    const safe = s => s && !/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069@/\\`<>$|;\[\]]|(?:password|secret|token|api[_ -]?key|credentials?)\s*[:=]|(?:sk-|github_pat_|gh[pousr]_)[a-z0-9_-]{10,}|ignore (?:all |the )?(?:previous|prior|above) instructions/iu.test(s);
+    if (note.context != null) return safe(note.context) ? note.context : "";
+    const page = host.closest('[data-app-shell-active-page="true"]');
+    if (!page || host.closest('[data-work-side-chat="true"],[data-app-shell-docked-side-chat="true"]')) return "";
+    const markers = page.querySelectorAll("[data-above-composer-conversation-id]");
+    const rows = document.querySelectorAll('[data-app-action-sidebar-thread-active="true"][data-sidebar-archive-thread-id]');
+    const headers = document.querySelectorAll('[data-app-shell-header-toolbar] button[aria-haspopup="menu"]:not([aria-label])');
+    if (markers.length !== 1 || rows.length !== 1 || headers.length !== 1 ||
+        !headers[0].getClientRects().length || !rows[0].getClientRects().length ||
+        markers[0].dataset.aboveComposerConversationId !== rows[0].dataset.sidebarArchiveThreadId) return "";
+    const title = rows[0].dataset.appActionSidebarThreadTitle?.trim();
+    return safe(title) && title.length <= 96 && title === headers[0].textContent.trim() &&
+      !/^(?:new chat|untitled|chat)$/i.test(title) ? "Previous chat · " + title : "";
+  }
   function selectText(message, value) {
     const text = node("textarea");
     text.readOnly = true;
@@ -246,9 +271,136 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
       selectText("Select and copy this finding.", value);
     }
   });
+  const split = node("div", "split");
+  const options = node("button", "chat-options");
+  options.type = "button";
+  options.append(icon("options"));
+  options.setAttribute("aria-label", "Chat options");
+  options.setAttribute("aria-haspopup", "menu");
+  options.setAttribute("aria-expanded", "false");
+  const menu = node("div", "chat-menu");
+  // Handle dismissal here so a second click on the chevron cannot dismiss
+  // the popover on pointerdown and immediately reopen it on click.
+  menu.popover = "manual";
+  menu.id = "chat-options";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", "Chat options");
+  options.setAttribute("aria-controls", menu.id);
+  const choices = [];
+  let positioning;
+  const closeMenu = () => { if (menu.matches(":popover-open")) menu.hidePopover(); };
+  function canChoose(event) {
+    return event.isTrusted && host.isConnected && !host.hidden && !body.inert && !row.hasAttribute("aria-busy");
+  }
+  async function choose(event, key) {
+    if (!canChoose(event)) return;
+    closeMenu();
+    record(event, key);
+    if (key === "notUseful") {
+      learn("not-useful");
+      onDiscard();
+      return;
+    }
+    row.setAttribute("aria-busy", "true");
+    feedback.hidden = true;
+    const value = draft(key === "new" ? introduction() : "");
+    try {
+      const outcome = await onFollowUp(key, value);
+      if (outcome === true) learn("chat");
+      else if (outcome && host.isConnected && !body.inert) selectText(outcome, value);
+    } finally {
+      row.removeAttribute("aria-busy");
+    }
+  }
+  for (const [key, label] of [["new", "New chat"], ["fork", "Fork this chat"]]) {
+    const item = node("button", "choice");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.setAttribute("aria-label", label);
+    item.tabIndex = -1;
+    const content = node("span");
+    const detail = node("span", "choice-note", key === "fork" ? "Keep the history and current files." : "");
+    detail.id = "detail-" + key;
+    item.setAttribute("aria-describedby", detail.id);
+    content.append(node("span", "choice-title", label), detail);
+    item.append(icon(key), content);
+    item.addEventListener("click", event => choose(event, key));
+    choices.push(item);
+    menu.append(item);
+  }
+  function position() {
+    if (!host.isConnected || !options.getClientRects().length ||
+        host.closest('[hidden],[inert],[aria-hidden=true],[data-app-shell-active-page=false]')) return closeMenu();
+    const frame = (host.closest("[data-did-you-though-banner]") || host).getBoundingClientRect();
+    const anchor = split.getBoundingClientRect();
+    const left = Math.max(0, frame.left) + 6;
+    const right = Math.min(innerWidth, frame.right) - 6;
+    const above = anchor.top - 12, below = innerHeight - anchor.bottom - 12;
+    menu.style.maxWidth = Math.max(1, right - left) + "px";
+    menu.style.maxHeight = Math.max(1, above, below) + "px";
+    const { width, height } = menu.getBoundingClientRect();
+    menu.style.left = Math.max(left, Math.min(anchor.left, right - width)) + "px";
+    const preferred = above >= height ? anchor.top - height - 6 : anchor.bottom + 6;
+    menu.style.top = Math.max(6, Math.min(preferred, innerHeight - height - 6)) + "px";
+  }
+  function openMenu(event, index) {
+    if (!canChoose(event)) return;
+    if (menu.matches(":popover-open")) return closeMenu();
+    record(event, "options");
+    choices[0].querySelector(".choice-note").textContent = introduction() || "Start fresh with just this finding.";
+    menu.showPopover({ source: options });
+    position();
+    if (!menu.matches(":popover-open")) return;
+    options.setAttribute("aria-expanded", "true");
+    positioning = new AbortController();
+    const listen = { signal: positioning.signal, capture: true };
+    window.addEventListener("resize", position, listen);
+    window.addEventListener("scroll", position, listen);
+    window.addEventListener("blur", closeMenu, listen);
+    // Codex can retain the previous page in the DOM when switching chats.
+    // A top-layer menu must never outlive the page that opened it.
+    const page = host.closest("[data-app-shell-active-page]");
+    if (page) {
+      const changed = new MutationObserver(closeMenu);
+      changed.observe(page, { attributes: true, attributeFilter: ["data-app-shell-active-page", "hidden", "inert", "aria-hidden"] });
+      positioning.signal.addEventListener("abort", () => changed.disconnect(), { once: true });
+    }
+    for (const event of ["pointerdown", "focusin"]) {
+      window.addEventListener(event, e => {
+        const path = e.composedPath();
+        if (!path.includes(menu) && !path.includes(options)) closeMenu();
+      }, listen);
+    }
+    choices[index].focus({ preventScroll: true });
+  }
+  menu.addEventListener("beforetoggle", e => {
+    if (e.newState === "closed") {
+      positioning?.abort();
+      options.setAttribute("aria-expanded", "false");
+    }
+  });
+  options.addEventListener("click", event => openMenu(event, 0));
+  options.addEventListener("keydown", event => {
+    if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(event, event.key === "ArrowUp" ? 1 : 0);
+  });
+  menu.addEventListener("keydown", e => {
+    if (!["Escape", "Tab", "ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    e.stopPropagation();
+    if (e.key !== "Tab") e.preventDefault();
+    if (e.key === "Escape" || e.key === "Tab") {
+      closeMenu();
+      options.focus({ preventScroll: true });
+    } else {
+      const index = e.key === "Home" ? 0 : e.key === "End" ? 1 : 1 - choices.indexOf(shadow.activeElement);
+      choices[index]?.focus();
+    }
+  });
   for (const [key, label, tip] of [
     ["here", "Chat in this session", "Prepare a reply in the main chat"],
-    ["new", "New chat", "Start a new chat with this finding"],
+    ["new", "New chat", "Start a fresh chat with the finding and available context"],
     ["side", "Side chat", "Start a side chat with this finding"],
     ["notUseful", "Not useful", "Dismiss this finding and give similar ones less priority."],
   ]) {
@@ -256,30 +408,11 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
     action.type = "button";
     action.setAttribute("aria-description", key === "notUseful" ? tip : tip + ". Review the draft before sending.");
     action.append(icon(key), label);
-    action.addEventListener("click", async event => {
-      if (!event.isTrusted || !host.isConnected || host.hidden || body.inert || row.hasAttribute("aria-busy")) return;
-      record(event, key);
-      if (key === "notUseful") {
-        learn("not-useful");
-        onDiscard();
-        return;
-      }
-      row.setAttribute("aria-busy", "true");
-      feedback.hidden = true;
-      try {
-        const outcome = await onFollowUp(key, draft);
-        if (outcome === true) {
-          learn("chat");
-          return;
-        }
-        if (!outcome || !host.isConnected || body.inert) return;
-        // Offer a selectable draft locally. Never replace or append to someone’s work.
-        selectText(outcome, draft);
-      } finally {
-        row.removeAttribute("aria-busy");
-      }
-    });
-    row.append(action);
+    action.addEventListener("click", e => choose(e, key));
+    if (key === "new") {
+      split.append(action, options, menu);
+      row.append(split);
+    } else row.append(action);
   }
   panel.append(list, feedback, row);
   body.append(panel);
@@ -288,7 +421,7 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
     disclosure.setAttribute("aria-expanded", String(open));
     host.toggleAttribute("data-did-you-though-open", open);
     body.inert = !open;
-    if (!open) feedback.hidden = true;
+    if (!open) { closeMenu(); feedback.hidden = true; }
   }
   expand(false);
   disclosure.addEventListener("click", event => {
@@ -303,6 +436,7 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
       disclosure.focus();
     }
   });
+  return () => { positioning?.abort(); closeMenu(); };
 }
 
 // Select only native controls, never links, commands, URLs or targets from a note.
@@ -343,6 +477,82 @@ async function followUp(host, action, draft, lifetime) {
   const enabled = el => !el.matches(':disabled,[aria-disabled=true]');
   const inHeader = name => only(find("[data-app-shell-header-toolbar] button")
     .filter(el => enabled(el) && name.test(caption(el))));
+  const sourceActive = () => current() && host.isConnected && origin.contains(original) &&
+    !host.hidden && !host.closest('[data-app-shell-active-page="false"]');
+
+  // Bind a fork to the same main conversation as this warning. Only DOM
+  // identifiers are compared, in memory, for the duration of the handoff.
+  function thread(editor) {
+    if (editor.closest(sidePane) || !editor.closest('[data-thread-scroll-footer]')) return null;
+    const page = editor.closest('[data-app-shell-active-page="true"]');
+    if (!page) return null;
+    const markers = [...page.querySelectorAll("[data-above-composer-conversation-id]")]
+      .filter(e => !e.closest(sidePane) && e.closest("[data-app-shell-active-page]") === page);
+    const id = only(markers)?.dataset.aboveComposerConversationId;
+    if (!id) return null;
+    const history = new Set();
+    for (const el of page.querySelectorAll("[data-history-message-id], [data-turn-key]")) {
+      if (el.closest(sidePane) || el.closest("[data-app-shell-active-page]") !== page) continue;
+      const key = el.dataset.historyMessageId || el.dataset.turnKey;
+      if (key && key.length >= 12 && key.length <= 256) history.add(key);
+    }
+    return history.size ? { id, history } : null;
+  }
+  const forkedFrom = action === "fork" && thread(original);
+  const forkUnavailable = "Codex couldn’t open a verified fork here. You can copy this draft.";
+  async function openFork() {
+    if (!forkedFrom || find('[role="dialog"]').length) return false;
+    const source = () => sourceActive() && thread(original)?.id === forkedFrom.id;
+    const parent = await titleMenu(source, true);
+    if (!parent) return false;
+    let { menu } = parent;
+    const branch = /^(?:Fork|Fork chat|Branch chat)(?: in the same worktree)?$/i;
+    const item = () => only(find('[role="menuitem"]', menu).filter(el =>
+      el.closest('[role="menu"]') === menu && enabled(el) && branch.test(caption(el))));
+    let option = item();
+    // Git-backed chats can offer a second destination. Never pick a new
+    // worktree or "New chat in this worktree" in place of the local fork.
+    if (option?.getAttribute("aria-haspopup") === "menu" && source()) {
+      option.click();
+      const submenu = await wait(() => {
+        const sub = document.getElementById(option.getAttribute("aria-controls") || "");
+        return visible(sub) && sub.matches('[role="menu"]') && sub !== menu && sub;
+      }, 650);
+      if (!submenu) { parent.close(); return false; }
+      menu = submenu;
+      option = item();
+    }
+    if (!source() || !option || !visible(option) || option.hasAttribute("aria-haspopup")) {
+      parent.close();
+      return false;
+    }
+    option.click();
+    return true;
+  }
+  async function titleMenu(active, requireLink) {
+    const trigger = only(find('[data-app-shell-header-toolbar] button[aria-haspopup="menu"]')
+      .filter(el => enabled(el) && !el.hasAttribute("aria-label")));
+    if (!trigger || find('[role="menu"]').length || !active()) return null;
+    const press = { bubbles: true, cancelable: true, pointerType: "mouse", isPrimary: true, button: 0 };
+    trigger.dispatchEvent(new PointerEvent("pointerdown", { ...press, buttons: 1 }));
+    trigger.dispatchEvent(new PointerEvent("pointerup", press));
+    const menuOpen = () => trigger.getAttribute("aria-expanded") === "true" ||
+      trigger.dataset.state === "open" || find('[role="menu"]').length > 0;
+    if (!await wait(menuOpen, 100) && active() && visible(host)) trigger.click();
+    const menu = await wait(() => {
+      const id = trigger.getAttribute("aria-controls");
+      const m = id ? document.getElementById(id) : !requireLink && only(find('[role="menu"]'));
+      return visible(m) && m.matches('[role="menu"]') && m;
+    }, 700);
+    function close() {
+      if (!current() || !menuOpen()) return;
+      const target = menu?.isConnected ? menu : trigger;
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    }
+    // Modal menus temporarily mark the main page aria-hidden.
+    if (!active() || !menu) { close(); return null; }
+    return { menu, close };
+  }
   async function openSide() {
     const sideButton = scope => only(find("button", scope)
       .filter(el => enabled(el) && /^Side chat$/i.test(caption(el))));
@@ -351,8 +561,6 @@ async function followUp(host, action, draft, lifetime) {
       .filter(enabled));
     const paletteButton = () => only(find('button[aria-haspopup="dialog"][aria-label="More tools and shortcut options"]')
       .filter(el => enabled(el) && !el.closest('nav,[data-thread-scroll-footer]')));
-    const sourceActive = () => current() && host.isConnected && origin.contains(original) &&
-      !host.closest('[data-app-shell-active-page="false"]');
     // Once a thread has side-chat history, Codex can replace the shortcuts
     // with that history. Open the workspace's New tab launcher in that case.
     const showTabs = only(find('button[data-app-shell-workspace-layout-toggle][aria-label="Show tabs"]').filter(enabled));
@@ -402,29 +610,11 @@ async function followUp(host, action, draft, lifetime) {
       return true;
     }
     // Earlier builds offer the command in the title menu.
-    const trigger = only(find('[data-app-shell-header-toolbar] button[aria-haspopup="menu"]')
-      .filter(el => enabled(el) && !el.hasAttribute("aria-label")));
-    if (!trigger || find('[role="menu"]').length) return false;
-    // The native title menu opens on pointerdown in some builds, click in others.
-    const press = { bubbles: true, cancelable: true, pointerType: "mouse", isPrimary: true, button: 0 };
-    trigger.dispatchEvent(new PointerEvent("pointerdown", { ...press, buttons: 1 }));
-    trigger.dispatchEvent(new PointerEvent("pointerup", press));
-    const menuOpen = () => trigger.getAttribute("aria-expanded") === "true" ||
-      trigger.dataset.state === "open" || find('[role="menu"]').length > 0;
-    if (!await wait(menuOpen, 100) && current() && visible(host)) trigger.click();
-    const item = await wait(() => {
-      const controlled = trigger.getAttribute("aria-controls");
-      const menu = controlled ? document.getElementById(controlled) : only(find('[role="menu"]'));
-      if (!visible(menu) || !menu.matches('[role="menu"]')) return null;
-      return only(find('[role="menuitem"]', menu).filter(el =>
-        enabled(el) && /^New side chat(?:\s*[⌥⌘⇧S]+)?$/i.test(caption(el))));
-    }, 700);
-    // Modal menus temporarily mark the main page aria-hidden.
-    if (!sourceActive()) return false;
-    if (!item) {
-      if (menuOpen()) trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      return false;
-    }
+    const parent = await titleMenu(sourceActive, false);
+    if (!parent) return false;
+    const item = only(find('[role="menuitem"]', parent.menu).filter(el =>
+      enabled(el) && /^New side chat(?:\s*[⌥⌘⇧S]+)?$/i.test(caption(el))));
+    if (!item || !sourceActive()) { parent.close(); return false; }
     item.click();
     return true;
   }
@@ -459,12 +649,20 @@ async function followUp(host, action, draft, lifetime) {
         create.click();
       } else if (action === "side") {
         if (original.closest(sidePane) || !await openSide()) return unavailable;
+      } else if (action === "fork") {
+        if (!await openFork()) return forkUnavailable;
       } else return unavailable;
       const destination = () => only(find(editorSelector).filter(el => {
         if (before.has(el)) return false;
         const placement = el.closest("[data-codex-composer-root]").dataset.composerPlacement;
         if (action === "new") return !visible(original) && !el.closest(sidePane) &&
           (placement === "home" || placement === "new");
+        if (action === "fork") {
+          if (placement !== "thread" || visible(original) || find('[role="dialog"],[role="menu"]').length) return false;
+          const fork = thread(el);
+          return fork && fork.id !== forkedFrom.id &&
+            [...forkedFrom.history].some(id => fork.history.has(id));
+        }
         // The parent must stay present while a separate composer opens.
         if (!visible(original) || !visible(host) || origin.contains(el)) return false;
         if (el.closest(sidePane)) return true;
@@ -474,7 +672,7 @@ async function followUp(host, action, draft, lifetime) {
           tab.closest('[data-tab-id]')?.dataset.tabId === panel.dataset.tabId &&
           /^Side chat$/i.test(caption(tab)));
       }));
-      target = await wait(destination, 2400);
+      target = await wait(destination, action === "fork" ? 6500 : 2400);
       if (!target) return unavailable;
       // Let the app restore its draft first. Never race a user typing.
       await new Promise(resolve => setTimeout(resolve, 120));
@@ -707,10 +905,38 @@ const cardStyles = `
     font-size: var(--dyt-small); line-height: 1.35; font-weight: 500; color: var(--muted);
     transition: background-color .15s ease, transform .12s ease;
   }
-  .action:first-child { color: inherit; background: var(--wash); margin-inline-end: 2px }
+  .actions > .action:first-child { color: inherit; background: var(--wash); margin-inline-end: 2px }
   .action:hover, .action:focus-visible { color: inherit; background: var(--hover) }
   .action:active { transform: translateY(1px) }
   .actions[aria-busy] { opacity: .65; pointer-events: none }
+  .split { display: flex; align-items: stretch; min-width: 0; border-radius: 9px }
+  .split > .action { flex: 1; padding-inline-end: 6px; border-start-end-radius: 3px; border-end-end-radius: 3px }
+  .chat-options {
+    position: relative; justify-content: center; min-width: 24px; color: var(--muted);
+    border-radius: 3px 9px 9px 3px;
+  }
+  .chat-options::before {
+    content: ""; position: absolute; inset-inline-start: 0; height: 1.18em; border-inline-start: 1px solid var(--line);
+  }
+  .chat-options svg { width: 14px; height: 14px; transition: transform .14s ease }
+  .chat-options[aria-expanded=true] svg { transform: rotate(180deg) }
+  .chat-options:is(:hover,:focus-visible,[aria-expanded=true]) { color: inherit; background: var(--hover) }
+  .chat-menu {
+    position: fixed; inset: auto; margin: 0; padding: 5px; width: 20rem; overflow-y: auto; overscroll-behavior: contain;
+    color: inherit; background: var(--color-background-elevated, var(--color-background-primary, Canvas));
+    border: 1px solid var(--color-border-default, var(--line)); border-radius: 14px;
+    box-shadow: var(--shadow-lg, 0 4px 20px rgb(0 0 0 / .18)); font: inherit;
+    scrollbar-width: thin;
+  }
+  .chat-menu:popover-open { display: grid; grid-template-columns: minmax(0,1fr); gap: 2px }
+  .choice {
+    display: grid; grid-template-columns: 16px minmax(0,1fr); gap: 10px; align-items: start;
+    padding: 9px 10px; border-radius: 9px; text-align: start; overflow-wrap: anywhere;
+  }
+  .choice:is(:hover,:focus-visible) { background: var(--hover) }
+  .choice svg { margin-top: 2px; color: var(--muted) }
+  .choice-title { display: block; font-size: .94em; font-weight: 550; line-height: 1.4 }
+  .choice-note { display: block; margin-block-start: 2px; font-size: var(--dyt-small); color: var(--muted); line-height: 1.45 }
   .feedback { padding-block-end: 10px; font-size: var(--dyt-small) }
   .feedback p { margin: 0 0 8px; line-height: 1.45 }
   textarea {
@@ -724,7 +950,8 @@ const cardStyles = `
     .toggle { grid-column: 3; grid-row: 1 }
     .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 3px }
     .action { justify-content: center; gap: 5px; padding-inline: 6px }
-    .action:first-child { margin: 0 }
+    .actions > .action:first-child { margin: 0 }
+    .split > .action { padding-inline: 2px; gap: 4px }
   }
   @container did-you-though (width < 390px) {
     li { padding-inline-start: 15px }
@@ -732,6 +959,7 @@ const cardStyles = `
   }
   @container did-you-though (width < 260px) {
     .look { display: none }
+    .split > .action svg { display: none }
     .disclosure { grid-template-columns: minmax(0, 1fr) auto }
     .toggle { grid-column: 2 }
   }
@@ -951,12 +1179,13 @@ function install(parse, render, follow, styles, componentStyles, createStats, re
     if (!note) return;
     const host = document.createElement("div");
     host.setAttribute("data-did-you-though-card", "");
-    render(host, note, componentStyles, {
+    const cleanup = render(host, note, componentStyles, {
       record: clicks.record,
       async learn(action) {
         if (!report || lifetime.signal.aborted) return;
         try {
-          const value = [note.summary, ...note.details.map(s => "- " + s)].join("\n");
+          const value = [note.summary, ...note.details.map(s => "- " + s),
+            ...(note.context ? ["Context · " + note.context] : [])].join("\n");
           const sum = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
           const id = Array.from(new Uint8Array(sum, 0, 12), b => b.toString(16).padStart(2, "0")).join("");
           if (!lifetime.signal.aborted) report(action + " " + id);
@@ -981,9 +1210,11 @@ function install(parse, render, follow, styles, componentStyles, createStats, re
     const toggle = host.shadowRoot.querySelector(".disclosure");
     const copy = host.shadowRoot.querySelector(".copy-finding");
     const clearHints = [
+      cleanup,
       hint(toggle, () => toggle.getAttribute("aria-expanded") === "true" ? "Collapse" : "Expand",
         toggle.querySelector(".toggle")),
       hint(copy, () => copy.getAttribute("aria-label")),
+      hint(host.shadowRoot.querySelector(".chat-options"), () => "Chat options"),
       ...Array.from(host.shadowRoot.querySelectorAll(".action"), action =>
         hint(action, () => action.getAttribute("aria-description"))),
     ];

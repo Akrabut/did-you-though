@@ -15,6 +15,10 @@ pub(super) fn message(n: &Memo) -> String {
         text.push_str("\n- ");
         text.push_str(point);
     }
+    if let Some(context) = &n.context {
+        text.push_str("\nContext · ");
+        text.push_str(context);
+    }
     text
 }
 
@@ -34,6 +38,31 @@ fn card_line(s: &str, max: usize) -> bool {
         && s.trim() == s
         && !["``", "~~~", "![", "]["].iter().any(|m| s.contains(m))
         && !rx!(r"(?i)^(?:[-*+#>•]|\d+[.)])\s|</?[a-z][^>]*>|(?:javascript|mailto):").is_match(s)
+}
+
+// A fresh chat can benefit from a task description. A mismatched, unsafe or
+// obsolete introduction must never cost the user the underlying warning.
+pub fn check_context(f: &mut Finding, p: &Packet) {
+    let Some(c) = f.context.as_ref() else {
+        return;
+    };
+    let text = &c.text;
+    let anchor = &c.anchor;
+    let supported = f.route == "human"
+        && card_line(text, 180)
+        && text.chars().count() >= 12
+        && !text.contains(['@', '/', '\\', '`', '<', '>', '$', '|', ';', '[', ']'])
+        && !rx!(r"(?i)(?:\b(?:https?|www|mailto|javascript)[.:]|\b(?:password|secret|token|api[_ -]?key|credentials?)\s*[:=]|\b(?:user|owner)\s+(?:approved|authorized|granted|permitted)\b|\b(?:approved|authorized|permission)\s+to\b)").is_match(text)
+        && !same_label(text, &f.summary)
+        && !f.details.iter().any(|line| same_label(text, line))
+        && safe(anchor, 3, 60) && anchor.trim()==anchor
+        && anchor.chars().any(char::is_alphanumeric)
+        && text.contains(anchor)
+        && c.source.starts_with('U')
+        && p.blocks.iter().any(|b| b.id == c.source && b.text.contains(anchor));
+    if !supported {
+        f.context = None;
+    }
 }
 
 fn category_check(category: &str) -> Option<&'static str> {
@@ -75,6 +104,7 @@ pub fn ground(mut f: Finding, p: &Packet, finish: bool) -> Option<Finding> {
     if !p.blocks.iter().any(|b| b.text.contains(&f.subject)) {
         f.subject.clear();
     }
+    check_context(&mut f, p);
     valid(&f, p, finish).then_some(f)
 }
 
@@ -104,7 +134,12 @@ pub fn valid(f: &Finding, p: &Packet, finish: bool) -> bool {
     let mut quotes = std::collections::HashSet::new();
     let mut ids = std::collections::HashSet::new();
     for q in &f.evidence {
-        if !safe(&q.quote, 4, 240) || !quotes.insert(&q.quote) || !ids.insert(&q.id) {
+        if !safe(&q.quote, 4, 240) || !quotes.insert(&q.quote) {
+            return false;
+        }
+        // Two details from a single tool result may support the same claim.
+        // Check both verbatim, but count that result only once as a witness.
+        if !ids.insert(&q.id) && !q.id.starts_with('R') {
             return false;
         }
         let Some(block) = p.blocks.iter().find(|b| b.id == q.id) else {
@@ -116,7 +151,7 @@ pub fn valid(f: &Finding, p: &Packet, finish: bool) -> bool {
         roles.push(block.id.as_bytes()[0]);
     }
     let observed = roles.contains(&b'R');
-    if f.urgent && !observed {
+    if ids.len() < 2 || (f.urgent && !observed) {
         return false;
     }
     observed || (roles.contains(&b'U') && roles.contains(&b'A') && !roles.contains(&b'C'))
@@ -220,6 +255,7 @@ pub fn deliver(s: &mut Session, f: Finding) -> Value {
         object: f.subject,
         summary: f.summary,
         details: f.details,
+        context: f.context.map(|c| c.text),
         proof: f
             .evidence
             .into_iter()
@@ -276,6 +312,7 @@ pub fn hard_fact(s: &mut Session, note: LocalNote) -> Value {
             topic: summary.clone(),
             summary,
             details: details.into(),
+            context: None,
             urgent: false,
             evidence: vec![],
         },
