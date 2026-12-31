@@ -58,6 +58,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "did-you-though"
+version = "0.4.0"
+dependencies = [
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml_edit",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -273,19 +286,6 @@ dependencies = [
  "libc",
  "linux-raw-sys",
  "windows-sys",
-]
-
-[[package]]
-name = "second-look"
-version = "0.4.0-local.1"
-dependencies = [
- "libc",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml_edit",
 ]
 
 [[package]]

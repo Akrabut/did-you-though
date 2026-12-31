@@ -1,8 +1,10 @@
-# Second Look desktop card
+# Did You Though? · Desktop card
 
 This optional local add-on uses an existing installation of [Codex Full Width](https://github.com/Akrabut/codex-full-width) on macOS. The [Codex hook](https://learn.chatgpt.com/docs/hooks) emits one ordinary thread warning. In the primary Full Width window, this add-on renders the warning as a disclosure with native hook statistics and dismissal. The signed app stays unchanged.
 
 ## Using a note
+
+![Expanded note with a failed test, three chat actions and Not useful.](../docs/screenshots/expanded.png)
 
 Click the summary or press Enter or Space on it. The card opens upward from the composer. The chevron points up to expand and down to collapse. Escape also collapses it. **Copy finding** in the upper right copies the summary and all details as Markdown, including when closed. The checkmark stays inside the card.
 
@@ -14,9 +16,11 @@ Choose **Not useful** in the expanded action row to dismiss the finding and reco
 
 ### Button counts
 
-Open the native **Hook stats** icon on a Second Look warning to see **Second Look clicks** between Codex’s run totals and run history. The nine totals cover the three chat actions, Not useful, copy, expand, collapse, dismiss and Hook stats itself. Opening this dialog counts immediately. Each **Not useful** click increments just its own total. Use the next finding to check the count after closing the current one.
+Open the native **Hook stats** icon on a finding to see **Did You Though? · Clicks** between Codex’s run totals and run history. The nine totals cover the three chat actions, Not useful, copy, expand, collapse, dismiss and Hook stats itself. Opening this dialog counts immediately. Each **Not useful** click increments just its own total. Use the next finding to check the count after closing the current one.
 
-The counts start when this feature is installed. They include mouse clicks and keyboard button activations, even if the requested action cannot finish. Hover, focus, Escape, programmatic clicks and redraws do not count. The totals span chats in this local Codex app profile. They contain only numbers under the fixed action names in the local storage key `second-look.button-clicks.v1`. No events, thread IDs, timestamps or content are recorded or sent. Clearing app storage clears the totals. If local storage is unavailable, the panel indicates that counts last for this window only.
+![Button totals from an isolated test profile.](../docs/screenshots/clicks.png)
+
+The counts start when this feature is installed. They include mouse clicks and keyboard button activations, even if the requested action cannot finish. Hover, focus, Escape, programmatic clicks and redraws do not count. The totals span chats in this local Codex app profile. They contain only numbers under the fixed action names in the local storage key `did-you-though.button-clicks.v1`. No events, thread IDs, timestamps or content are recorded or sent. Clearing app storage clears the totals. If local storage is unavailable, the panel indicates that counts last for this window only.
 
 ### Chat actions
 
@@ -26,7 +30,7 @@ The counts start when this feature is installed. They include mouse clicks and k
 | New chat | A fresh chat via the sidebar’s New chat button |
 | Side chat | A new side pane for this thread through its workspace tools or New tab page |
 
-A click writes “A side agent shared this finding.” followed by the quoted summary and details into the destination editor. Add a question or edit the text before sending. The draft contains no hidden transcript, original tool receipts or extra chat history. A new chat may need more context from you. Use `second-look why` for the original excerpts in this thread. The existing `second-look share` command explicitly asks the main model to recheck the newest open note.
+A click writes “A side agent shared this finding.” followed by the quoted summary and details into the destination editor. Add a question or edit the text before sending. The draft contains no hidden transcript, original tool receipts or extra chat history. A new chat may need more context from you. Use `did-you-though why` for the original excerpts in this thread. The existing `did-you-though share` command explicitly asks the main model to recheck the newest open note.
 
 The buttons use visible controls in the English desktop UI. They require a focused window and a single identifiable destination. Keep the sidebar visible for New chat. Codex may limit side chats. An automatic Codex suggestion is still an empty editor. If you already have text or an attachment, the add-on preserves it and offers the finding separately when the original card is still visible. Clicking elsewhere, typing or switching windows cancels a pending handoff. Nothing is sent automatically.
 
@@ -45,7 +49,7 @@ The adapter adds a small optional step after the existing renderer check, on the
 
 ## Tests
 
-The runtime has no third-party JavaScript dependencies. Browser tests use a locally installed Chrome and a standalone, offline UI fixture, including one warning generated by the real Rust binary. They do not interact with a signed-in client. Set `CHROME_BIN` to choose a different local Chromium executable. Set `SECOND_LOOK_PREVIEWS` to an output directory to capture the fixture.
+The runtime has no third-party JavaScript dependencies. Browser tests use a locally installed Chrome and a standalone, offline UI fixture, including one warning generated by the real Rust binary. They do not interact with a signed-in client. Set `CHROME_BIN` to choose a different local Chromium executable. Set `DID_YOU_THOUGH_PREVIEWS` to an output directory to capture the fixture.
 
 ```sh
 ./build.sh

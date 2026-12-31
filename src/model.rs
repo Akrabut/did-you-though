@@ -278,7 +278,7 @@ fn launch(cfg: &Settings, st: &Store, dir: &Path) -> Result<Child> {
     ])
     .map_err(|_| "codex path")?;
     cmd.env("PATH", tools);
-    cmd.env("SECOND_LOOK_CHILD", "1").env("CODEX_HOME", home);
+    cmd.env("DID_YOU_THOUGH_CHILD", "1").env("CODEX_HOME", home);
     for feature in [
         "plugins",
         "remote_plugin",
@@ -437,7 +437,7 @@ impl Reviewer {
             id: 0,
             thread: String::new(),
         };
-        conn.call("initialize",json!({"clientInfo":{"name":"second_look","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}))?;
+        conn.call("initialize",json!({"clientInfo":{"name":"did_you_though","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}))?;
         conn.send(json!({"method":"initialized","params":{}}))?;
         let settings = conn.call("config/read", json!({"cwd":dir}))?;
         let loaded = &settings["config"];

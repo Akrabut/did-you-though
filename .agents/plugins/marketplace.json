@@ -1,8 +1,8 @@
 {
-  "name": "second-look-local",
-  "interface": {"displayName": "Second Look Local"},
+  "name": "did-you-though-local",
+  "interface": {"displayName": "Did You Though?"},
   "plugins": [{
-    "name":"second-look",
+    "name":"did-you-though",
     "source":{"source":"local","path":"./plugin"},
     "policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"},
     "category":"Productivity"

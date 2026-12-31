@@ -1,8 +1,8 @@
 /target/
 **/__pycache__/
 .ruff_cache/
-plugin/second-look.new
+plugin/did-you-though.new
 
-/plugin/second-look
+/plugin/did-you-though
 
 /desktop/node_modules/

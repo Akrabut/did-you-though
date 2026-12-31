@@ -1,4 +1,4 @@
-Second Look 0.3.0
+Did You Though? 0.4.0
 Third-party Rust crates for the macOS and Linux builds
 
 aho-corasick 1.1.4, memchr 2.8.0

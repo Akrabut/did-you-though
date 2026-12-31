@@ -10,6 +10,6 @@ if [ -z "${CARGO_ENCODED_RUSTFLAGS:-}${RUSTFLAGS:-}" ] && [ -n "${HOME:-}" ]; th
 fi
 cargo test --locked
 cargo build --release --locked
-cp "$CARGO_TARGET_DIR/release/second-look" plugin/second-look.new
-chmod 755 plugin/second-look.new
-mv plugin/second-look.new plugin/second-look
+cp "$CARGO_TARGET_DIR/release/did-you-though" plugin/did-you-though.new
+chmod 755 plugin/did-you-though.new
+mv plugin/did-you-though.new plugin/did-you-though

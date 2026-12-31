@@ -2,7 +2,8 @@
 // Only the fixed functions and styles below are installed in the renderer.
 // The hook payload remains text. Never evaluate it or interpret it as HTML.
 export function parseNote(raw) {
-  const prefix = "Second Look · ";
+  // A conversation can still contain a warning saved before the rename.
+  const prefix = raw.startsWith("Second Look · ") ? "Second Look · " : "Did You Though? · ";
   if (!raw.startsWith(prefix) || raw.length > 1600) return null;
   const [summary, ...lines] = raw.slice(prefix.length).split(/\r?\n/);
   if (lines.length === 0) {
@@ -49,7 +50,7 @@ export function parseNote(raw) {
 // One bounded set of totals per local app profile. No thread identifiers,
 // quoted text, timestamps or individual events are stored.
 function clickStats() {
-  const key = "second-look.button-clicks.v1";
+  const key = "did-you-though.button-clicks.v1";
   const labels = {
     here: "Chat in this session", expand: "Expand", copy: "Copy finding",
     new: "New chat", collapse: "Collapse", notUseful: "Not useful",
@@ -83,11 +84,11 @@ function clickStats() {
   function section() {
     read();
     const block = document.createElement("section");
-    block.setAttribute("data-second-look-counts", "");
-    block.setAttribute("aria-label", "Second Look clicks");
+    block.setAttribute("data-did-you-though-counts", "");
+    block.setAttribute("aria-label", "Did You Though? · Clicks");
     const head = document.createElement("header");
     const title = document.createElement("strong");
-    title.textContent = "Second Look clicks";
+    title.textContent = "Did You Though? · Clicks";
     const scope = document.createElement("span");
     scope.textContent = persistent ? "All chats on this device" : "This window only";
     head.append(title, scope);
@@ -151,7 +152,7 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record }) {
   const disclosure = node("button", "disclosure");
   disclosure.type = "button";
   disclosure.setAttribute("aria-controls", "details");
-  const brand = node("span", "brand", "Second Look");
+  const brand = node("span", "brand", "Did You Though?");
   const title = markdown(node("span", "summary"), note.summary);
   disclosure.append(icon("look"), brand, title, icon("toggle"));
   const body = node("div", "reveal");
@@ -169,7 +170,7 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record }) {
     const text = node("textarea");
     text.readOnly = true;
     text.value = value;
-    text.setAttribute("aria-label", "Second Look text");
+    text.setAttribute("aria-label", "Did You Though? text");
     text.addEventListener("focus", () => text.select());
     feedback.replaceChildren(node("p", "", message), text);
     feedback.hidden = false;
@@ -232,7 +233,7 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record }) {
   shadow.append(node("style", "", css), disclosure, copy, body);
   function expand(open) {
     disclosure.setAttribute("aria-expanded", String(open));
-    host.toggleAttribute("data-second-look-open", open);
+    host.toggleAttribute("data-did-you-though-open", open);
     body.inert = !open;
     if (!open) feedback.hidden = true;
   }
@@ -455,40 +456,40 @@ async function followUp(host, action, draft, lifetime) {
 }
 
 const globalStyles = `
-  [data-second-look-counts] {
-    --sl-rule: var(--color-border-primary-outline, color-mix(in srgb, currentColor 12%, transparent));
-    --sl-label: var(--color-text-secondary, color-mix(in srgb, currentColor 70%, transparent));
-    container: second-look-counts / inline-size;
+  [data-did-you-though-counts] {
+    --dyt-rule: var(--color-border-primary-outline, color-mix(in srgb, currentColor 12%, transparent));
+    --dyt-label: var(--color-text-secondary, color-mix(in srgb, currentColor 70%, transparent));
+    container: did-you-though-counts / inline-size;
     flex: 0 1 auto; min-height: 0; max-height: min(32vh, 22rem);
-    margin-block-start: 12px; padding-block: 12px; border-block: 1px solid var(--sl-rule);
+    margin-block-start: 12px; padding-block: 12px; border-block: 1px solid var(--dyt-rule);
     font: inherit; font-size: var(--text-sm, .94em); line-height: 1.45;
     overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   }
-  [data-second-look-counts] header, [data-second-look-counts] dl > div {
+  [data-did-you-though-counts] header, [data-did-you-though-counts] dl > div {
     display: flex; justify-content: space-between; align-items: baseline; gap: .75em;
   }
-  [data-second-look-counts] header { flex-wrap: wrap; row-gap: 0; margin-bottom: .55em }
-  [data-second-look-counts] header strong { font-weight: 570 }
-  [data-second-look-counts] header span { color: var(--sl-label); font-size: var(--text-xs, .9em) }
-  [data-second-look-counts] dl {
+  [data-did-you-though-counts] header { flex-wrap: wrap; row-gap: 0; margin-bottom: .55em }
+  [data-did-you-though-counts] header strong { font-weight: 570 }
+  [data-did-you-though-counts] header span { color: var(--dyt-label); font-size: var(--text-xs, .9em) }
+  [data-did-you-though-counts] dl {
     display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr) minmax(0, .9fr);
     gap: .3em 2em; margin: 0;
   }
-  [data-second-look-counts] dt { color: var(--sl-label); overflow-wrap: anywhere }
-  [data-second-look-counts] dd {
+  [data-did-you-though-counts] dt { color: var(--dyt-label); overflow-wrap: anywhere }
+  [data-did-you-though-counts] dd {
     margin: 0; text-align: end; font-variant-numeric: tabular-nums; font-weight: 520; overflow-wrap: anywhere;
   }
-  @container second-look-counts (width < 37em) {
-    [data-second-look-counts] dl { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  @container did-you-though-counts (width < 37em) {
+    [data-did-you-though-counts] dl { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   }
-  @container second-look-counts (width < 27em) {
-    [data-second-look-counts] dl { grid-template-columns: minmax(0, 1fr) }
+  @container did-you-though-counts (width < 27em) {
+    [data-did-you-though-counts] dl { grid-template-columns: minmax(0, 1fr) }
   }
-  [data-second-look-stats-tip] {
-    position: relative; left: var(--sl-tip-shift, 0px); max-width: var(--sl-tip-width, 100vw);
+  [data-did-you-though-stats-tip] {
+    position: relative; left: var(--dyt-tip-shift, 0px); max-width: var(--dyt-tip-width, 100vw);
     overflow-wrap: anywhere;
   }
-  [data-second-look-tip] {
+  [data-did-you-though-tip] {
     position: fixed; inset: auto; margin: 0; pointer-events: none; user-select: none;
     box-sizing: border-box; width: max-content; max-width: calc(100vw - 16px);
     overflow-wrap: anywhere; text-align: center;
@@ -504,34 +505,34 @@ const globalStyles = `
     line-height: var(--tooltip-line-height, 1.3);
     letter-spacing: var(--tooltip-letter-spacing, normal);
   }
-  [data-thread-scroll-footer] [data-second-look-original] { display: none !important }
-  [data-second-look-card][hidden] { display: none !important }
-  [data-second-look-banner]:not(:has(p:not([data-second-look-original]), [data-second-look-card]:not([hidden]))) {
+  [data-thread-scroll-footer] [data-did-you-though-original] { display: none !important }
+  [data-did-you-though-card][hidden] { display: none !important }
+  [data-did-you-though-banner]:not(:has(p:not([data-did-you-though-original]), [data-did-you-though-card]:not([hidden]))) {
     display: none !important;
   }
-  [data-thread-scroll-footer] [data-second-look-card] {
+  [data-thread-scroll-footer] [data-did-you-though-card] {
     display: block; min-width: 0; width: 100%; white-space: normal;
-    --sl-accent: var(--codex-theme-accent-text, var(--color-text-accent, var(--codex-theme-accent-color, var(--color-text-warning, currentColor))));
+    --dyt-accent: var(--codex-theme-accent-text, var(--color-text-accent, var(--codex-theme-accent-color, var(--color-text-warning, currentColor))));
   }
-  [data-second-look-list] {
+  [data-did-you-though-list] {
     max-height: min(48vh, 430px) !important; overflow-y: auto !important;
     overflow-x: hidden; scrollbar-width: thin; overscroll-behavior: contain;
   }
-  [data-second-look-banner]:not(:has(p:not([data-second-look-original]))) {
+  [data-did-you-though-banner]:not(:has(p:not([data-did-you-though-original]))) {
     background: var(--color-background-primary-soft-alpha, color-mix(in srgb, currentColor 4.3%, transparent)) !important;
     border: 1px solid var(--color-border-default, var(--color-border-primary-outline, color-mix(in srgb, currentColor 10%, transparent))) !important;
     border-radius: 16px !important; padding: 0 12px 0 15px !important;
     align-items: flex-start !important; gap: 10px !important;
     box-shadow: none; position: relative;
   }
-  [data-second-look-list]:has(> [data-second-look-card]:nth-child(2):last-child) {
+  [data-did-you-though-list]:has(> [data-did-you-though-card]:nth-child(2):last-child) {
     max-height: none !important;
   }
   /* Keep the original buttons and shortcuts. Shared hook banners retain
      their own layout. The native stats dialog still belongs to Codex. */
-  [data-second-look-banner]:has([data-second-look-card]:nth-child(2):last-child) {
-    --sl-tools: 32px;
-    & > :last-child:has(button[aria-label="Dismiss hook warning"]):not(:has([data-second-look-card])) {
+  [data-did-you-though-banner]:has([data-did-you-though-card]:nth-child(2):last-child) {
+    --dyt-tools: 32px;
+    & > :last-child:has(button[aria-label="Dismiss hook warning"]):not(:has([data-did-you-though-card])) {
       position: absolute; inset: 0; pointer-events: none; align-self: stretch;
       & button[aria-label="Dismiss hook warning"] {
         pointer-events: auto; position: absolute; inset-inline-end: 12px; top: 11px;
@@ -549,23 +550,23 @@ const globalStyles = `
         &:active svg { scale: .88 }
       }
     }
-    &:has([data-second-look-open]) > :last-child button[aria-label="Hook stats"] {
+    &:has([data-did-you-though-open]) > :last-child button[aria-label="Hook stats"] {
       display: inline-flex !important;
     }
   }
-  [data-thread-scroll-footer] [data-second-look-card] ~ [data-second-look-card] {
+  [data-thread-scroll-footer] [data-did-you-though-card] ~ [data-did-you-though-card] {
     border-top: 1px solid var(--color-border-subtle, color-mix(in srgb, currentColor 9%, transparent))
   }
 `;
 
 const cardStyles = `
   :host {
-    display: block; position: relative; container: second-look / inline-size;
+    display: block; position: relative; container: did-you-though / inline-size;
     color: var(--color-text-primary, var(--color-token-text-primary, inherit));
     font: inherit; text-align: start;
     font-family: var(--font-ui-family, var(--font-sans, var(--default-font-family, inherit)));
     font-size: var(--codex-chat-font-size, var(--font-ui-size, inherit));
-    --sl-small: var(--text-xs, calc(.875 * var(--font-ui-size, 1em)));
+    --dyt-small: var(--text-xs, calc(.875 * var(--font-ui-size, 1em)));
     --muted: var(--color-text-secondary, var(--color-token-text-secondary, color-mix(in srgb, currentColor 78%, transparent)));
     --wash: var(--color-background-secondary-soft-alpha, color-mix(in srgb, currentColor 6%, transparent));
     --hover: var(--color-background-primary-ghost-hover, color-mix(in srgb, currentColor 10%, transparent));
@@ -578,7 +579,7 @@ const cardStyles = `
     -webkit-app-region: no-drag; -webkit-tap-highlight-color: transparent;
   }
   button:focus-visible, textarea:focus-visible {
-    outline: 2px solid var(--sl-accent); outline-offset: -2px; border-radius: 8px;
+    outline: 2px solid var(--dyt-accent); outline-offset: -2px; border-radius: 8px;
   }
   svg { flex: none; width: 16px; height: 16px; stroke: currentColor; fill: none;
     stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
@@ -587,15 +588,15 @@ const cardStyles = `
     grid-template-columns: auto auto minmax(0,1fr) auto; column-gap: 8px;
     line-height: 1.45; white-space: normal;
   }
-  .look { color: var(--codex-theme-accent-icon, var(--sl-accent)); width: 1.16em; height: 1.16em }
-  .brand { color: var(--sl-accent); font-size: var(--sl-small); font-weight: 560; overflow-wrap: anywhere }
+  .look { color: var(--codex-theme-accent-icon, var(--dyt-accent)); width: 1.16em; height: 1.16em }
+  .brand { color: var(--dyt-accent); font-size: var(--dyt-small); font-weight: 560; overflow-wrap: anywhere }
   .summary {
     margin-inline-start: 5px; padding-inline-start: 13px;
     box-shadow: inset 1px 0 0 var(--hover); font-weight: 500;
     text-wrap: pretty; overflow-wrap: anywhere; line-height: 1.52;
   }
   .toggle {
-    margin-inline-start: auto; margin-inline-end: calc(var(--sl-tools, 0px) + 32px);
+    margin-inline-start: auto; margin-inline-end: calc(var(--dyt-tools, 0px) + 32px);
     width: 23px; height: 23px; padding: 3px;
     color: var(--muted); border-radius: 7px;
     transition: transform .2s ease, background-color .15s ease;
@@ -604,12 +605,12 @@ const cardStyles = `
   /* This disclosure is anchored above the composer, so it grows upward. */
   .disclosure[aria-expanded=false] .toggle { transform: rotate(180deg) }
   .copy-finding {
-    position: absolute; top: 11px; inset-inline-end: var(--sl-tools, 0px);
+    position: absolute; top: 11px; inset-inline-end: var(--dyt-tools, 0px);
     width: 24px; height: 24px; justify-content: center; border-radius: 6px;
     color: var(--color-text-tertiary, var(--muted));
   }
   .copy-finding:hover, .copy-finding:focus-visible { background: var(--hover); color: inherit }
-  .copy-finding .check { color: var(--sl-accent) }
+  .copy-finding .check { color: var(--dyt-accent) }
   .reveal {
     display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden;
     transition: grid-template-rows .2s ease, opacity .16s ease, visibility .2s;
@@ -642,21 +643,21 @@ const cardStyles = `
   .action {
     padding: 6px 10px; min-height: 31px; min-width: 0; border-radius: 9px; gap: 7px;
     text-wrap: balance; overflow-wrap: anywhere;
-    font-size: var(--sl-small); line-height: 1.35; font-weight: 500; color: var(--muted);
+    font-size: var(--dyt-small); line-height: 1.35; font-weight: 500; color: var(--muted);
     transition: background-color .15s ease, transform .12s ease;
   }
   .action:first-child { color: inherit; background: var(--wash); margin-inline-end: 2px }
   .action:hover, .action:focus-visible { color: inherit; background: var(--hover) }
   .action:active { transform: translateY(1px) }
   .actions[aria-busy] { opacity: .65; pointer-events: none }
-  .feedback { padding-block-end: 10px; font-size: var(--sl-small) }
+  .feedback { padding-block-end: 10px; font-size: var(--dyt-small) }
   .feedback p { margin: 0 0 8px; line-height: 1.45 }
   textarea {
     background: var(--wash); color: inherit; border: 1px solid var(--line);
     padding: 8px; border-radius: 8px; resize: vertical; display: block;
     width: 100%; height: 72px; font: inherit; user-select: text;
   }
-  @container second-look (width < 36em) {
+  @container did-you-though (width < 36em) {
     .disclosure { grid-template-columns: auto 1fr auto; row-gap: 5px; padding-block: 11px }
     .summary { grid-column: 1/-1; grid-row: 2; box-shadow: none; margin: 0; padding: 0 }
     .toggle { grid-column: 3; grid-row: 1 }
@@ -664,16 +665,16 @@ const cardStyles = `
     .action { justify-content: center; gap: 5px; padding-inline: 6px }
     .action:first-child { margin: 0 }
   }
-  @container second-look (width < 390px) {
+  @container did-you-though (width < 390px) {
     li { padding-inline-start: 15px }
     li::before { inset-inline-start: 1px }
   }
-  @container second-look (width < 260px) {
+  @container did-you-though (width < 260px) {
     .look { display: none }
     .disclosure { grid-template-columns: minmax(0, 1fr) auto }
     .toggle { grid-column: 2 }
   }
-  @container second-look (width < 205px) {
+  @container did-you-though (width < 205px) {
     .actions { grid-template-columns: 1fr }
   }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
@@ -683,7 +684,7 @@ const cardStyles = `
 function install(parse, render, follow, styles, componentStyles, createStats) {
   if (window.top !== window || document.documentElement.dataset.codexWindowType !== "electron")
     return { ok: false, code: "unsupported-window" };
-  const key = Symbol.for("second-look.desktop");
+  const key = Symbol.for("did-you-though.desktop");
   const paragraph = "p.whitespace-pre-wrap.select-text";
   const footer = "[data-thread-scroll-footer]";
   const selector = footer + ' [role="status"] ' + paragraph;
@@ -698,7 +699,7 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
   // The native stats button already owns a Codex tooltip. Use a nonmodal
   // top-layer hint for the other icons so the scrolling banner can't clip it.
   const tip = document.createElement("div");
-  tip.setAttribute("data-second-look-tip", "");
+  tip.setAttribute("data-did-you-though-tip", "");
   tip.setAttribute("role", "tooltip");
   tip.popover = "manual";
   let owner, pending, timer;
@@ -736,7 +737,7 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
         if (!active || !anchor.isConnected || !anchor.getClientRects().length ||
           button.hasAttribute("aria-describedby"))
           return hide();
-        const banner = (button.getRootNode().host || button).closest("[data-second-look-banner]");
+        const banner = (button.getRootNode().host || button).closest("[data-did-you-though-banner]");
         if (!banner) return hide();
         const bounds = tipBounds(banner);
         tip.style.maxWidth = bounds.width + "px";
@@ -791,12 +792,12 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
     function align() {
       if (!surface?.isConnected || !status.getClientRects().length) return;
       const bounds = tipBounds(status);
-      surface.style.setProperty("--sl-tip-width", bounds.width + "px");
+      surface.style.setProperty("--dyt-tip-width", bounds.width + "px");
       // Measure the popper, shift only its child. Subsequent repositioning
       // always starts from the app's original placement, without drift.
       const rect = wrapper.getBoundingClientRect();
       const shift = bounds.fit(rect.left, rect.width) - rect.left;
-      surface.style.setProperty("--sl-tip-shift", shift + "px");
+      surface.style.setProperty("--dyt-tip-shift", shift + "px");
     }
     const size = new ResizeObserver(align);
     const placement = new MutationObserver(align);
@@ -804,9 +805,9 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
       size.disconnect();
       placement.disconnect();
       if (surface) {
-        surface.removeAttribute("data-second-look-stats-tip");
-        surface.style.removeProperty("--sl-tip-width");
-        surface.style.removeProperty("--sl-tip-shift");
+        surface.removeAttribute("data-did-you-though-stats-tip");
+        surface.style.removeProperty("--dyt-tip-width");
+        surface.style.removeProperty("--dyt-tip-shift");
       }
       wrapper = surface = null;
     }
@@ -831,7 +832,7 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
         if (anchor?.firstElementChild && desc.matches('[role="tooltip"]')) {
           wrapper = anchor;
           surface = anchor.firstElementChild;
-          surface.setAttribute("data-second-look-stats-tip", "");
+          surface.setAttribute("data-did-you-though-stats-tip", "");
           size.observe(status);
           size.observe(wrapper);
           placement.observe(wrapper, { attributes: true, attributeFilter: ["style"] });
@@ -861,18 +862,18 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
   }
   const banners = new Map();
   function unbindIfEmpty(status) {
-    if (status.querySelector("[data-second-look-card]:not([hidden])")) return;
+    if (status.querySelector("[data-did-you-though-card]:not([hidden])")) return;
     banners.get(status)?.();
     banners.delete(status);
-    if (!status.querySelector("[data-second-look-card]")) status.removeAttribute("data-second-look-banner");
+    if (!status.querySelector("[data-did-you-though-card]")) status.removeAttribute("data-did-you-though-banner");
   }
   function remove(p) {
     const { host, status, list, clearHints } = cards.get(p);
     for (const clear of clearHints) clear?.();
     host.remove();
-    if (!list.querySelector("[data-second-look-card]")) list.removeAttribute("data-second-look-list");
+    if (!list.querySelector("[data-did-you-though-card]")) list.removeAttribute("data-did-you-though-list");
     unbindIfEmpty(status);
-    p.removeAttribute("data-second-look-original");
+    p.removeAttribute("data-did-you-though-original");
     cards.delete(p);
   }
   function inspect(p) {
@@ -888,7 +889,7 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
     const note = parse(raw);
     if (!note) return;
     const host = document.createElement("div");
-    host.setAttribute("data-second-look-card", "");
+    host.setAttribute("data-did-you-though-card", "");
     render(host, note, componentStyles, {
       record: clicks.record,
       onFollowUp: (action, draft) => follow(host, action, draft, lifetime.signal),
@@ -903,10 +904,10 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
       },
     });
     p.after(host);
-    p.setAttribute("data-second-look-original", "");
+    p.setAttribute("data-did-you-though-original", "");
     const list = p.parentElement;
-    status.setAttribute("data-second-look-banner", "");
-    list.setAttribute("data-second-look-list", "");
+    status.setAttribute("data-did-you-though-banner", "");
+    list.setAttribute("data-did-you-though-list", "");
     const toggle = host.shadowRoot.querySelector(".disclosure");
     const copy = host.shadowRoot.querySelector(".copy-finding");
     const clearHints = [

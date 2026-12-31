@@ -4,22 +4,22 @@
 
 [Claude Code’s You should know](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions) periodically looks for one consequential thing a person might have missed. It uses the current model, lets a person inspect or dismiss a note, and shares it with the main conversation only on request.
 
-The comparison for this release used the signed macOS [Claude Code 2.1.358 distribution](https://github.com/anthropics/claude-code/releases/tag/v2.1.358), its built-in plugin inventory, the published documentation and the [extension API at that tag](https://github.com/anthropics/claude-code/blob/ff48a07d3757af172f872b73df0d97143f0330d9/mods/types/claude-code.d.ts#L3685-L3717). The built-in reviewer’s implementation is absent from [the published mods](https://github.com/anthropics/claude-code/tree/ff48a07d3757af172f872b73df0d97143f0330d9/mods). Its exact prompt and internal thresholds are unknown.
+The original comparison used the signed macOS [Claude Code 2.1.358 distribution](https://github.com/anthropics/claude-code/releases/tag/v2.1.358), its built-in plugin inventory, the published documentation and the [extension API at that tag](https://github.com/anthropics/claude-code/blob/ff48a07d3757af172f872b73df0d97143f0330d9/mods/types/claude-code.d.ts#L3685-L3717). The built-in reviewer’s implementation is absent from [the published mods](https://github.com/anthropics/claude-code/tree/ff48a07d3757af172f872b73df0d97143f0330d9/mods). Its exact prompt and internal thresholds are unknown.
 
-Three [recent changes](https://github.com/anthropics/claude-code/blob/ff48a07d3757af172f872b73df0d97143f0330d9/CHANGELOG.md) informed our choices. Version 2.1.333 revisited topic suppression across sessions. Version 2.1.340 cut back on dismissal questionnaires. Version 2.1.341 reduced the frequency of notes.
+Three [changes](https://github.com/anthropics/claude-code/blob/ff48a07d3757af172f872b73df0d97143f0330d9/CHANGELOG.md) informed our choices. Version 2.1.333 revisited topic suppression across sessions. Version 2.1.340 cut back on dismissal questionnaires. Version 2.1.341 reduced the frequency of notes.
 
-| Decision | Second Look |
+| Decision | Did You Though? |
 | --- | --- |
 | Who gets a note? | The human gets consequential unresolved findings. Codex can receive a separate quiet hint while it can still fix a gap. |
 | What counts as a repeat? | Compare topic, subject, category and wording within a chat. Separate chats have independent history. A different urgent consequence with fresh result evidence can surface on a previously discussed object. |
-| What does feedback cost? | No questionnaire. `second-look why` labels evidence by role. `known` and `dismiss` affect future interruptions. A mute survives note expiry. Full commands avoid consuming ordinary numeric replies. |
+| What does feedback cost? | No questionnaire. `did-you-though why` labels evidence by role. `known` and `dismiss` affect future interruptions. A mute survives note expiry. Full commands avoid consuming ordinary numeric replies. |
 | When is a warning warranted? | One useful observation, grounded in distinct records. Recheck the newest evidence before interrupting. A corrected outcome or explicit acceptance usually ends the matter. |
 
-The [community Codex port](https://github.com/iliaal/codex-you-should-know/tree/dbbe3c3ec96b54630ef8d218fff761448509bb85) demonstrates quote validation, review cadence and candidate confirmation. We also consulted [a community Claude implementation](https://github.com/kenryu42/just-so-you-know). Second Look has its own Rust implementation, [review instructions](src/judge.md) and [delivery rules](src/policy.rs).
+The [community Codex port](https://github.com/iliaal/codex-you-should-know/tree/dbbe3c3ec96b54630ef8d218fff761448509bb85) demonstrates quote validation, review cadence and candidate confirmation. We also consulted [a community Claude implementation](https://github.com/kenryu42/just-so-you-know). Did You Though? has its own Rust implementation, [review instructions](src/judge.md) and [delivery rules](src/policy.rs).
 
 ## Provider routing
 
-The [Codex hooks](https://learn.chatgpt.com/docs/hooks) expose a model and a transcript path. Second Look selects the hook’s model or the matching turn’s model. Session metadata supplies the provider ID. Neither identifies every URL override of the original process.
+The [Codex hooks](https://learn.chatgpt.com/docs/hooks) expose a model and a transcript path. Did You Though? selects the hook’s model or the matching turn’s model. Session metadata supplies the provider ID. Neither identifies every URL override of the original process.
 
 The local plugin opens a separate [Codex app-server](https://learn.chatgpt.com/docs/app-server) with the same Codex home. It requires a configured destination, verifies the provider ID and base URL in the reviewer configuration, then checks the model, provider, ephemeral thread and read-only sandbox returned by the server. A mismatch suppresses review. An unavailable CLI, unsupported provider or missing log also leaves only the local checks.
 
@@ -39,9 +39,9 @@ A custom gateway must already work with the CLI’s home configuration. Configur
 
 ## Settings
 
-Second Look returns a note through the originating chat's hook. Its reviewer uses a separate ephemeral process with hooks, completion callbacks, terminal alerts, desktop notifications and saved history disabled. Before starting a review, it checks those settings and skips the review if it cannot confirm them. The main chat keeps its normal notifications. Asking to share a note starts a normal turn in that chat.
+Did You Though? returns a note through the originating chat's hook. Its reviewer uses a separate ephemeral process with hooks, completion callbacks, terminal alerts, desktop notifications and saved history disabled. Before starting a review, it checks those settings and skips the review if it cannot confirm them. The main chat keeps its normal notifications. Asking to share a note starts a normal turn in that chat.
 
-Settings live in `$CODEX_HOME/second-look/config.json`. Without `CODEX_HOME` the default directory is `~/.codex/second-look/`. `setup openai` creates the file without replacing existing settings. If you have an existing config, merge the intended settings by hand. Use private permissions and keep credentials out of this file.
+Settings live in `$CODEX_HOME/did-you-though/config.json`. Without `CODEX_HOME` the default directory is `~/.codex/did-you-though/`. `setup openai` creates the file without replacing existing settings. If you have an existing config, merge the intended settings by hand. Use private permissions and keep credentials out of this file.
 
 ```json
 {
@@ -52,13 +52,13 @@ Settings live in `$CODEX_HOME/second-look/config.json`. Without `CODEX_HOME` the
 }
 ```
 
-- `local_only` disables both model hooks. The presence of `SECOND_LOOK_LOCAL_ONLY` in the host environment has the same effect. Remove the variable to restore normal operation. Missing, invalid or untrusted settings default to local checks.
+- `local_only` disables both model hooks. The presence of `DID_YOU_THOUGH_LOCAL_ONLY` or its [pre-rename equivalent](MIGRATING.md) in the host environment has the same effect. Remove both variables to restore normal operation. Missing, invalid or untrusted settings default to local checks.
 - `skip_final_review` keeps automatic local checks and quiet background review. The completed answer can contain a new unsupported claim, so this setting trades coverage for speed.
 - `skip_background_review` disables the in-progress review and its quiet reminders. Final model checks can still run.
 - `codex` can specify an absolute, trusted executable. `review_base_url` pins an explicit endpoint. Do not put secrets in URLs.
-- `./plugin/second-look status THREAD_ID` prints thread counters, the last selected model, reported token usage and the last outcome. With no argument, it uses `CODEX_THREAD_ID` if available.
+- `./plugin/did-you-though status THREAD_ID` prints thread counters, the last selected model, reported token usage and the last outcome. With no argument, it uses `CODEX_THREAD_ID` if available.
 
-To disable model review during a task, set `local_only` or submit `second-look off`. Changes are checked before each inference request and again before delivery. A request already sent cannot be recalled. These settings pause checks. Resuming later can include material from muted turns in the same chat.
+To disable model review during a task, set `local_only` or submit `did-you-though off`. Changes are checked before each inference request and again before delivery. A request already sent cannot be recalled. These settings pause checks. Resuming later can include material from muted turns in the same chat.
 
 ## What the reviewer sees
 
@@ -78,4 +78,4 @@ After a first change, a high-impact event or six tools, the background reviewer 
 
 Tool-backed answers and consequential decisions can receive a final check at `Stop`. The model deadlines are 62 seconds in the background and 30 seconds at completion. The outer hooks allow 75 and 40 seconds respectively. Standard human warnings have a two-minute cooldown. A distinct urgent event or a local contradiction can still surface. The reviewer never schedules a recurring job.
 
-Claude’s published `model.fork` contract supports reusing the session request prefix. Codex hooks do not expose that exact prefix. [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) depends on matching prefixes. Second Look follows the session model at medium reasoning effort and appends any challenge to the same short-lived reviewer thread. Reported cache hits apply to that reviewer. No main-chat cache savings are assumed.
+Claude’s published `model.fork` contract supports reusing the session request prefix. Codex hooks do not expose that exact prefix. [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) depends on matching prefixes. Did You Though? follows the session model at medium reasoning effort and appends any challenge to the same short-lived reviewer thread. Reported cache hits apply to that reviewer. No main-chat cache savings are assumed.

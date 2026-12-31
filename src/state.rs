@@ -146,7 +146,7 @@ fn private_file<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Re
 impl Store {
     pub fn new(home: &Path, session: &str, force_local: bool) -> Self {
         Self {
-            root: home.join("second-look"),
+            root: home.join("did-you-though"),
             key: hash(session),
             force_local,
         }

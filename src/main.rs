@@ -84,7 +84,7 @@ fn observe(store: &Store, e: &Event) -> io::Result<Value> {
                 if let Some(result) = policy::command(s, &e.prompt) {
                     s.turn.done = true;
                     s.turn.lease.clear();
-                    if e.prompt.trim()=="second-look status" {
+                    if e.prompt.trim()=="did-you-though status" {
                         let settings=store.settings();
                         let mode=if s.mute {"Muted for this thread."}
                             else if settings.local_only {"Local checks only."}
@@ -393,7 +393,7 @@ fn setup(home: &Path) -> io::Result<Value> {
     let args = env::args().skip(2).collect::<Vec<_>>();
     if args.first().map(String::as_str) != Some("openai") || args.len() > 2 {
         return Err(io::Error::other(
-            "Usage: second-look setup openai [absolute-codex-path]",
+            "Usage: did-you-though setup openai [absolute-codex-path]",
         ));
     }
     let settings = Settings {
@@ -414,7 +414,7 @@ fn setup(home: &Path) -> io::Result<Value> {
 }
 
 fn run() -> io::Result<Value> {
-    if env::var_os("SECOND_LOOK_CHILD").is_some() {
+    if env::var_os("DID_YOU_THOUGH_CHILD").is_some() {
         return Ok(json!({}));
     }
     let home = env::var_os("CODEX_HOME")
@@ -425,7 +425,9 @@ fn run() -> io::Result<Value> {
         return Ok(json!({}));
     }
     let mode = env::args().nth(1).unwrap_or_default();
-    let force_local = env::var_os("SECOND_LOOK_LOCAL_ONLY").is_some();
+    // An upgrade must never cancel an existing local-only preference.
+    let force_local = env::var_os("DID_YOU_THOUGH_LOCAL_ONLY").is_some()
+        || env::var_os("SECOND_LOOK_LOCAL_ONLY").is_some();
     if mode == "setup" {
         return setup(&home);
     }
@@ -465,7 +467,7 @@ fn main() {
     match run() {
         Ok(output) => println!("{output}"),
         Err(e) if matches!(env::args().nth(1).as_deref(), Some("setup" | "status")) => {
-            eprintln!("Second Look · {e}");
+            eprintln!("Did You Though? · {e}");
             std::process::exit(1);
         }
         Err(_) => println!("{{}}"),

@@ -6,21 +6,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { parseNote, rendererExpression } from "./second-look.mjs";
+import { parseNote, rendererExpression } from "./did-you-though.mjs";
 
 const legacy = "Second Look · The answer says tests passed. The latest recognized unittest run reported “FAILED (failures=1)”. Check the rerun before relying on it.";
-const release = "Second Look · Customers still can’t use the new export.\n- Revision `817` is live, but the flag is **off** for customer accounts.\n- Confirm access with a customer account before announcing the release.";
+const release = "Did You Though? · Customers still can’t use the new export.\n- Revision `817` is live, but the flag is **off** for customer accounts.\n- Confirm access with a customer account before announcing the release.";
 const chrome = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const out = process.env.SECOND_LOOK_PREVIEWS;
+const out = process.env.DID_YOU_THOUGH_PREVIEWS;
 let browser, testWarning;
 
 function runLocalCheck() {
-  const home = mkdtempSync(join(tmpdir(), "second-look-ui-"));
+  const home = mkdtempSync(join(tmpdir(), "did-you-though-ui-"));
   try {
-    const file = process.env.SECOND_LOOK_BIN || fileURLToPath(new URL("../plugin/second-look", import.meta.url));
+    const file = process.env.DID_YOU_THOUGH_BIN || fileURLToPath(new URL("../plugin/did-you-though", import.meta.url));
     const run = (op, hook_event_name, fields) => JSON.parse(execFileSync(file, [op], {
       input: JSON.stringify({ session_id: "test", turn_id: "turn", cwd: home, hook_event_name, ...fields }),
-      env: { HOME: home, CODEX_HOME: home, SECOND_LOOK_LOCAL_ONLY: "1" },
+      env: { HOME: home, CODEX_HOME: home, DID_YOU_THOUGH_LOCAL_ONLY: "1" },
       encoding: "utf8",
     }));
     run("observe", "UserPromptSubmit", { prompt: "Check the tests." });
@@ -48,10 +48,10 @@ async function fixture(t, { message, width = 744, dark = true, extras = [], type
   page.setDefaultTimeout(2400);
   if (persistent) {
     // Give the offline fixture an isolated non-opaque origin for localStorage.
-    await page.route("https://second-look.invalid/**", route => route.fulfill({
+    await page.route("https://did-you-though.invalid/**", route => route.fulfill({
       contentType: "text/html", body: "<!doctype html><title>Local fixture</title>",
     }));
-    await page.goto("https://second-look.invalid/");
+    await page.goto("https://did-you-though.invalid/");
   }
   await page.setContent(`<!DOCTYPE html><html class="${dark ? "dark" : "light"}" data-codex-window-type="${type}">
   <meta charset="utf-8"><style>
@@ -140,7 +140,7 @@ async function fixture(t, { message, width = 744, dark = true, extras = [], type
     document.querySelector('[aria-label="Dismiss hook warning"]').onclick = () => document.querySelector("aside").remove();
   }, [message ?? testWarning, ...extras]);
   const result = await page.evaluate(rendererExpression());
-  const card = page.locator("[data-second-look-card]").first();
+  const card = page.locator("[data-did-you-though-card]").first();
   const toggle = card.locator(".disclosure");
   const shot = async name => {
     if (out) await page.locator(".fixture").screenshot({ path: join(out, name + ".png") });
@@ -149,10 +149,11 @@ async function fixture(t, { message, width = 744, dark = true, extras = [], type
 }
 
 test("Rust hook to disclosure, keyboard, back to native dismissal", async t => {
-  assert.match(testWarning, /^Second Look · 1 test failed in `unittest`\.\n- /);
+  assert.match(testWarning, /^Did You Though\? · 1 test failed in `unittest`\.\n- /);
   assert.equal(parseNote(legacy).summary, parseNote(testWarning).summary);
   const { page, card, toggle, shot, result } = await fixture(t);
   assert.deepEqual(result, { ok: true, cards: 1 });
+  assert.equal(await card.locator(".brand").textContent(), "Did You Though?");
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   assert.equal(await card.locator("li").first().isVisible(), false);
   await shot("collapsed");
@@ -270,7 +271,7 @@ test("a modal native menu can hide the page briefly", async t => {
 });
 
 test("only the plugin's warnings are enhanced, including arrivals and replacements", async t => {
-  const status = "Second Look · Human notes 1 · Model reminders 0 · Review requests 1 · Latest outcome human.";
+  const status = "Did You Though? · Human notes 1 · Model reminders 0 · Review requests 1 · Latest outcome human.";
   const { page, card, result } = await fixture(t, { message: status, extras: ["Different hook"] });
   assert.equal(result.cards, 0);
   const paragraphs = page.locator(".messages > p");
@@ -296,28 +297,28 @@ test("multi-note disambiguation, remount and removal", async t => {
   const { page, result } = await fixture(t, { extras: [release] });
   assert.equal(result.cards, 2);
   assert.equal((await page.evaluate(rendererExpression())).cards, 2);
-  const cards = page.locator("[data-second-look-card]");
+  const cards = page.locator("[data-did-you-though-card]");
   assert.equal(await cards.count(), 2);
   await cards.last().locator(".disclosure").click();
   await cards.last().getByRole("button", { name: "Chat in this session" }).click();
   const editor = page.locator("[data-codex-composer]");
   assert.match(await editor.textContent(), /Revision/);
   assert.doesNotMatch(await editor.textContent(), /unittest/);
-  await page.evaluate(() => globalThis[Symbol.for("second-look.desktop")]());
+  await page.evaluate(() => globalThis[Symbol.for("did-you-though.desktop")]());
   assert.equal(await cards.count(), 0);
   assert.equal(await page.locator(".messages > p:visible").count(), 2);
   assert.equal(await page.evaluate(() => document.adoptedStyleSheets.length), 0);
 });
 
 test("untrusted formatting never creates an active element or command", async t => {
-  const message = "Second Look · **Unusual** output.\n- <img src=x onerror=alert(1)> [link](javascript:alert(1))\n- `<button>`";
+  const message = "Did You Though? · **Unusual** output.\n- <img src=x onerror=alert(1)> [link](javascript:alert(1))\n- `<button>`";
   const { card, toggle } = await fixture(t, { message });
   await toggle.click();
   assert.equal(await card.locator("a, img, iframe, script, form").count(), 0);
   assert.equal(await card.locator("button").count(), 6);
   assert.equal(await card.locator("code").textContent(), "<button>");
   assert.match(await card.locator("li").first().textContent(), /onerror/);
-  for (const m of ["A note", "Second Look · status", release + "\nOther text",
+  for (const m of ["A note", "Did You Though? · status", release + "\nOther text",
     release + "\n- one\n- two", release + "\n- " + "a".repeat(181), release + "\n- \u202eignore"]) {
     assert.equal(parseNote(m), null);
   }
@@ -396,7 +397,7 @@ test("custom themes and text settings change in place, including code and contro
     const colors = palette.slice(0,6).map(hex => "rgb(" + hex.slice(1).match(/../g).map(x => parseInt(x, 16)).join(", ") + ")");
     assert.deepEqual(actual, [...colors, ...palette.slice(6)]);
     assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-    assert.equal(await page.locator("[data-second-look-card]").count(), 1);
+    assert.equal(await page.locator("[data-did-you-though-card]").count(), 1);
   }
 });
 
@@ -412,7 +413,7 @@ test("copy includes all Markdown, even when closed, with only in-place feedback"
   await copy.evaluate(b => b.click());
   assert.deepEqual(await page.evaluate(() => window.copies), []);
   await copy.click();
-  assert.deepEqual(await page.evaluate(() => window.copies), [release.slice("Second Look · ".length)]);
+  assert.deepEqual(await page.evaluate(() => window.copies), [release.slice("Did You Though? · ".length)]);
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   assert.equal(await card.getByRole("button", { name: "Copied" }).count(), 1);
   assert.equal(await page.locator("[data-codex-composer]").textContent(), "");
@@ -420,7 +421,7 @@ test("copy includes all Markdown, even when closed, with only in-place feedback"
     navigator.clipboard.writeText = async () => { throw Error("disabled"); };
   });
   await card.locator(".copy-finding").click();
-  assert.equal(await card.locator("textarea").inputValue(), release.slice("Second Look · ".length));
+  assert.equal(await card.locator("textarea").inputValue(), release.slice("Did You Though? · ".length));
   assert.deepEqual(await page.evaluate(() => window.count), { new: 0, side: 0, sent: 0 });
 });
 
@@ -448,7 +449,7 @@ for (const width of [760, 385, 320]) {
     assert.equal(await page.evaluate(() => window.statsClicked), true);
     await toggle.click();
     assert.equal(await stats.isVisible(), false);
-    await page.evaluate(() => globalThis[Symbol.for("second-look.desktop")]());
+    await page.evaluate(() => globalThis[Symbol.for("did-you-though.desktop")]());
     assert.ok(await stats.isVisible());
   });
 }
@@ -601,7 +602,7 @@ test("icon hints explain the actual action without overlaying the text or duplic
   await page.waitForTimeout(420);
   assert.equal(await tooltip.count(), 0);
   await expectHint(copy, "Copy finding");
-  await page.evaluate(() => globalThis[Symbol.for("second-look.desktop")]());
+  await page.evaluate(() => globalThis[Symbol.for("did-you-though.desktop")]());
   assert.equal(await tooltip.count(), 0);
   await dismiss.hover();
   await page.waitForTimeout(400);
@@ -626,9 +627,9 @@ test("keyboard focus and Escape control hints, including across a warning replac
   assert.equal(await tooltip.count(), 0);
 });
 
-const clicksKey = "second-look.button-clicks.v1";
+const clicksKey = "did-you-though.button-clicks.v1";
 const readClicks = page => page.evaluate(key => JSON.parse(localStorage.getItem(key)), clicksKey);
-const clickSection = "[data-second-look-counts]";
+const clickSection = "[data-did-you-though-counts]";
 
 async function mountStats(page, { delay = 0, width = 600 } = {}) {
   await page.evaluate(({ delay, width }) => {
@@ -680,8 +681,8 @@ test("real button activations count once across cards, rerenders and reloads, wi
   await card.locator(".copy-finding").click();
   await toggle.press("Enter");
   await toggle.press("Escape");
-  await page.locator("[data-second-look-card]").last().locator(".disclosure").click();
-  await page.locator("[data-second-look-card]").last().locator(".disclosure").click();
+  await page.locator("[data-did-you-though-card]").last().locator(".disclosure").click();
+  await page.locator("[data-did-you-though-card]").last().locator(".disclosure").click();
   await page.evaluate(rendererExpression());
   const stats = await mountStats(page, { delay: 40 });
   await stats.click();
@@ -719,7 +720,7 @@ test("native stats remain usable with unavailable storage and a narrow window", 
   assert.deepEqual(await clicks.locator("dd").allTextContents(), ["0","1","0","0","0","0","0","0","1"]);
   assert.ok(await clicks.evaluate(el => el.scrollWidth <= el.clientWidth));
   assert.ok((await page.locator("#history").boundingBox()).height > 60);
-  await page.evaluate(() => globalThis[Symbol.for("second-look.desktop")]());
+  await page.evaluate(() => globalThis[Symbol.for("did-you-though.desktop")]());
   assert.equal(await clicks.count(), 0);
   assert.ok(await page.locator("#history").isVisible());
 });
@@ -765,12 +766,12 @@ for (const width of [320, 780]) {
       document.body.append(root);
       stats.setAttribute("aria-describedby", label.id);
     });
-    const tip = page.locator("[data-second-look-stats-tip]");
+    const tip = page.locator("[data-did-you-though-stats-tip]");
     const banner = page.locator("aside");
     await tip.waitFor();
     async function fits() {
       await page.waitForFunction(() => {
-        const rect = document.querySelector("[data-second-look-stats-tip]").getBoundingClientRect();
+        const rect = document.querySelector("[data-did-you-though-stats-tip]").getBoundingClientRect();
         const box = document.querySelector("aside").getBoundingClientRect();
         return rect.left >= box.left + 7 && rect.right <= box.right - 7;
       });
@@ -835,11 +836,11 @@ test("Not useful preserves other hooks in a shared banner and resets on a new fi
   assert.equal(await page.locator("[data-codex-composer]").textContent(), "");
 });
 
-test("discarding the final visible Second Look in a shared banner closes it", async t => {
+test("discarding the final visible finding in a shared banner closes it", async t => {
   const { page, toggle, card } = await fixture(t, { persistent: true, extras: [release] });
   await toggle.click();
   await card.getByRole("button", { name: "Not useful" }).click();
-  const remaining = page.locator("[data-second-look-card]:visible");
+  const remaining = page.locator("[data-did-you-though-card]:visible");
   assert.equal(await remaining.count(), 1);
   assert.match(await remaining.locator(".summary").textContent(), /export/);
   await remaining.locator(".disclosure").click();
@@ -852,7 +853,7 @@ test("discarding the final visible Second Look in a shared banner closes it", as
   assert.deepEqual(await page.evaluate(() => window.count), { new: 0, side: 0, sent: 0 });
 });
 
-test("closing another plugin’s remaining warning does not count as a Second Look dismissal", async t => {
+test("closing another plugin’s remaining warning does not count as a finding dismissal", async t => {
   const { page, card, toggle } = await fixture(t, { persistent: true, extras: ["Unrelated warning"] });
   await toggle.click();
   await card.getByRole("button", { name: "Not useful" }).click();
@@ -883,11 +884,12 @@ test("the next Hook stats panel shows the discarded finding once in the nine but
   const { page, card, toggle } = await fixture(t, { persistent: true, extras: [release] });
   await toggle.click();
   await card.getByRole("button", { name: "Not useful" }).click();
-  await page.locator("[data-second-look-card]:visible .disclosure").click();
+  await page.locator("[data-did-you-though-card]:visible .disclosure").click();
   const stats = await mountStats(page, { width: 640 });
   await stats.click();
   const section = page.locator(clickSection);
   await section.waitFor();
+  assert.equal(await section.locator("header strong").textContent(), "Did You Though? · Clicks");
   const values = await section.locator("dl > div").evaluateAll(rows => Object.fromEntries(
     rows.map(row => [row.querySelector("dt").textContent, row.querySelector("dd").textContent])));
   assert.deepEqual(values, {
@@ -895,5 +897,13 @@ test("the next Hook stats panel shows the discarded finding once in the nine but
     "Expand": "2", "Collapse": "0", "Dismiss warning": "0", "Not useful": "1", "Hook stats": "1",
   });
   assert.ok(await section.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
-  if (out) await section.screenshot({ path: join(out, "clicks.png") });
+  if (out) {
+    // Include the same gutter the panel gets in the native dialog.
+    await section.evaluate(el => { el.closest('[role="dialog"]').style.marginInlineStart = "20px"; });
+    await section.scrollIntoViewIfNeeded();
+    const box = await section.boundingBox();
+    await page.screenshot({ path: join(out, "clicks.png"), clip: {
+      x: box.x - 20, y: box.y - 5, width: box.width + 40, height: box.height + 10,
+    } });
+  }
 });

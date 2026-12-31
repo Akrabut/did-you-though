@@ -209,9 +209,9 @@ fn no_ambiguous_shortcuts() {
         "4",
         "dismiss",
         "tell me more",
-        "second-look",
-        "second-look off later",
-        "second-look why not",
+        "did-you-though",
+        "did-you-though off later",
+        "did-you-though why not",
     ] {
         assert!(policy::command(&mut s, text).is_none())
     }
@@ -238,12 +238,12 @@ fn human_alert_can_be_shared_explicitly() {
     let alert = policy::deliver(&mut s, sample().1);
     assert!(alert.get("systemMessage").is_some() && alert.get("hookSpecificOutput").is_none());
     assert!(
-        policy::command(&mut s, "second-look why").unwrap()["systemMessage"]
+        policy::command(&mut s, "did-you-though why").unwrap()["systemMessage"]
             .as_str()
             .unwrap()
             .contains("export_v2")
     );
-    let share = policy::command(&mut s, "second-look share").unwrap();
+    let share = policy::command(&mut s, "did-you-though share").unwrap();
     assert!(
         share["hookSpecificOutput"]["additionalContext"]
             .as_str()
@@ -261,15 +261,15 @@ fn concise_cards_keep_exact_quotes_private_until_requested() {
     let text = alert["systemMessage"].as_str().unwrap();
     assert_eq!(
         text,
-        "Second Look · The feature is still disabled for customers.\n- The rollout report shows `export_v2` is off.\n- Confirm access with a **customer account**."
+        "Did You Though? · The feature is still disabled for customers.\n- The rollout report shows `export_v2` is off.\n- Confirm access with a **customer account**."
     );
     assert!(!text.contains("export_v2 enabled=false"));
     assert!(alert.as_object().is_some_and(|o| o.len() == 1));
-    let why = policy::command(&mut state, "second-look why").unwrap();
+    let why = policy::command(&mut state, "did-you-though why").unwrap();
     assert_eq!(why["continue"], false);
     let full = why["systemMessage"].as_str().unwrap();
     assert!(full.starts_with(text) && full.contains("export_v2 enabled=false"));
-    let share = policy::command(&mut state, "second-look share").unwrap();
+    let share = policy::command(&mut state, "did-you-though share").unwrap();
     let shared = share["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
@@ -321,7 +321,7 @@ fn old_notes_remain_readable_without_expansion_fields() {
     let mut s: Session = serde_json::from_value(json!({"notes":[{
         "summary":"An older warning.","route":"human","state":"sent","proof":["R1 “Original result”"]
     }]})).unwrap();
-    let why = policy::command(&mut s, "second-look why").unwrap();
+    let why = policy::command(&mut s, "did-you-though why").unwrap();
     assert!(
         why["systemMessage"]
             .as_str()
@@ -353,7 +353,7 @@ fn distinguish_failures_from_errors_in_collapsed_test_notes() {
         assert_eq!(message.lines().count(), 3);
         assert_eq!(
             message.lines().next().unwrap(),
-            format!("Second Look · {title}")
+            format!("Did You Though? · {title}")
         );
         assert!(message.lines().skip(1).all(|s| s.starts_with("- ")));
         assert_eq!(state.stats.launches, 0);
@@ -454,14 +454,14 @@ fn explicit_controls_change_suppression() {
     let mut s = Session::default();
     let f = sample().1;
     policy::deliver(&mut s, f.clone());
-    policy::command(&mut s, "second-look known").unwrap();
+    policy::command(&mut s, "did-you-though known").unwrap();
     s.notes[0].when = 0;
     s.last_human = 0;
     s.turn.key = "later".into();
     s.turn.human_notes = 0;
     assert!(!policy::permit(&s, &f, true));
-    assert!(policy::command(&mut s, "second-look off").is_some() && s.mute);
-    assert!(policy::command(&mut s, "second-look on").is_some() && !s.mute);
+    assert!(policy::command(&mut s, "did-you-though off").is_some() && s.mute);
+    assert!(policy::command(&mut s, "did-you-though on").is_some() && !s.mute);
 }
 #[test]
 fn different_confirmation_cannot_replace_alert() {
@@ -605,7 +605,7 @@ fn known_is_topic_specific_and_dismissals_reduce_interruptions() {
     let mut s = Session::default();
     let mut f = sample().1;
     policy::deliver(&mut s, f.clone());
-    policy::command(&mut s, "second-look dismiss").unwrap();
+    policy::command(&mut s, "did-you-though dismiss").unwrap();
     s.turn = Turn {
         key: "next".into(),
         ..Default::default()
@@ -714,7 +714,11 @@ fn refuse_foreign_paths_even_with_matching_id() {
 #[test]
 fn local_status_and_shortcuts_leave_ordinary_work_alone() {
     let (_temp, s) = start();
-    for key in ["second-look off", "second-look status", "second-look on"] {
+    for key in [
+        "did-you-though off",
+        "did-you-though status",
+        "did-you-though on",
+    ] {
         let e = Event {
             prompt: key.into(),
             ..event("UserPromptSubmit")
@@ -884,7 +888,7 @@ fn expiry_removes_evidence_and_preserves_mute() {
     let (root, s) = start();
     s.update(|state| {
         policy::deliver(state, sample().1);
-        policy::command(state, "second-look off").unwrap();
+        policy::command(state, "did-you-though off").unwrap();
     })
     .unwrap();
     let old = std::time::SystemTime::now() - Duration::from_secs(8 * 86400);
@@ -1181,7 +1185,7 @@ fn new_harm_on_a_known_object_requires_new_evidence() {
     let mut state = Session::default();
     let mut f = sample().1;
     policy::deliver(&mut state, f.clone());
-    policy::command(&mut state, "second-look known").unwrap();
+    policy::command(&mut state, "did-you-though known").unwrap();
     f.topic = "Cross tenant customer data visible".into();
     f.summary = "Unaffiliated teams can download each other's files.".into();
     f.urgent = true;
@@ -1195,8 +1199,8 @@ fn dismiss_cannot_accidentally_share_an_older_note() {
     let mut state = Session::default();
     policy::deliver(&mut state, sample().1);
     policy::deliver(&mut state, sample().1);
-    policy::command(&mut state, "second-look dismiss").unwrap();
-    let result = policy::command(&mut state, "second-look share").unwrap();
+    policy::command(&mut state, "did-you-though dismiss").unwrap();
+    let result = policy::command(&mut state, "did-you-though share").unwrap();
     assert!(result.get("hookSpecificOutput").is_none());
     assert_eq!(state.stats.forwarded, 0);
 }

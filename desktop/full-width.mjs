@@ -5,7 +5,7 @@ import { lstat, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { rendererExpression } from "./second-look.mjs";
+import { rendererExpression } from "./did-you-though.mjs";
 
 const root = join(homedir(), "Library", "Application Support", "CodexFullWidth");
 const knownLauncher = "86f8a9ed8064eb1c0a55264085f267b4dee2ae4e3c74d59ae3df8f875ae5a2a8";
@@ -17,19 +17,19 @@ const hook = "        if (result?.ok) return result;";
 export function withCard(source, script) {
   if (source.split(hook).length !== 2) throw Error("Unexpected Full Width launcher layout");
   const addition = `        if (result?.ok) {
-          // Optional Second Look card. Only load the exact local build.
+          // Optional Did You Though? card. Only load the exact local build.
           try {
             const { readFile } = await import("node:fs/promises");
             const { createHash } = await import("node:crypto");
-            const file = new URL("./second-look.renderer.js", import.meta.url);
+            const file = new URL("./did-you-though.renderer.js", import.meta.url);
             const js = await readFile(file, "utf8");
             if (createHash("sha256").update(js).digest("hex") !== "${digest(script)}") {
-              return { ...result, secondLook: false };
+              return { ...result, didYouThough: false };
             }
-            const card = await withTimeout(connection.evaluate(js), timeoutMs, "Second Look timed out");
-            return { ...result, secondLook: card?.ok === true };
+            const card = await withTimeout(connection.evaluate(js), timeoutMs, "Did You Though? timed out");
+            return { ...result, didYouThough: card?.ok === true };
           } catch {
-            return { ...result, secondLook: false };
+            return { ...result, didYouThough: false };
           }
         }`;
   return source.replace(hook, addition);
@@ -66,8 +66,8 @@ export async function update(action, directory = root) {
     throw Error("Use node desktop/full-width.mjs install, check or remove");
   await checked(directory, true);
   const launcher = join(directory, "cdp-launcher.mjs");
-  const backup = join(directory, "cdp-launcher.before-second-look.mjs");
-  const file = join(directory, "second-look.renderer.js");
+  const backup = join(directory, "cdp-launcher.before-did-you-though.mjs");
+  const file = join(directory, "did-you-though.renderer.js");
   const current = await checked(launcher);
   const prior = await optional(backup);
   const oldScript = await optional(file);
@@ -98,5 +98,5 @@ export async function update(action, directory = root) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const status = await update(process.argv[2]);
-  console.log("Second Look desktop companion", status);
+  console.log("Did You Though? desktop companion", status);
 }

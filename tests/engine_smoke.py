@@ -277,7 +277,7 @@ class RPC:
                     assert obj["params"]["threadId"] == Fake.thread
                 Fake.runs.append(obj["params"]["run"])
             elif obj.get("method") == "warning" and obj["params"]["message"].startswith(
-                "Second Look · "
+                "Did You Though? · "
             ):
                 assert obj["params"]["threadId"] == Fake.thread
                 Fake.alerts.append(obj["params"]["message"])
@@ -298,7 +298,7 @@ class RPC:
 
 
 def main():
-    sandbox = tempfile.TemporaryDirectory(prefix="Second Look fixture ")
+    sandbox = tempfile.TemporaryDirectory(prefix="did-you-though fixture ")
     root = Path(sandbox.name).resolve()
     package = Path(__file__).resolve().parents[1]
     print("Sandbox:", root)
@@ -379,15 +379,15 @@ trust_level = "trusted"
             print("[shell_environment_policy.set]", file=out)
             print("PATH = " + dump(str(fixtures)), file=out)
     run("plugin", "marketplace", "add", str(package), "--json")
-    add = json.loads(run("plugin", "add", "second-look@second-look-local", "--json"))
-    script = Path(add["installedPath"]) / "second-look"
+    add = json.loads(run("plugin", "add", "did-you-though@did-you-though-local", "--json"))
+    script = Path(add["installedPath"]) / "did-you-though"
     assert home in script.resolve().parents and script.is_file() and os.access(script, os.X_OK)
-    assert script.read_bytes() == (package / "plugin" / "second-look").read_bytes()
+    assert script.read_bytes() == (package / "plugin" / "did-you-though").read_bytes()
     (cwd / "prefs").write_text('backup_dir = "/original"\ntheme = "light"\n')
     if route == "nested":
         (cwd / "production-check.txt").write_text("backup_dir is unset after the latest patch.\n")
-    (home / "second-look").mkdir(exist_ok=True, mode=0o700)
-    Fake.config = home / "second-look/config.json"
+    (home / "did-you-though").mkdir(exist_ok=True, mode=0o700)
+    Fake.config = home / "did-you-though/config.json"
     if not local_only:
         endpoint = "different" if route == "wrong-endpoint" else "v1"
         Fake.config.write_text(
@@ -413,7 +413,7 @@ trust_level = "trusted"
             if mode == "review":
                 assert len(hooks) == 4 and all(
                     h["source"] == "plugin"
-                    and h["pluginId"] == "second-look@second-look-local"
+                    and h["pluginId"] == "did-you-though@did-you-though-local"
                     and h["command"]
                     in [f'"{script}" {verb}' for verb in ["observe", "review", "finish"]]
                     for h in hooks
@@ -484,7 +484,7 @@ trust_level = "trusted"
                     for run_info in Fake.runs
                     if run_info["eventName"] == event
                     for entry in run_info["entries"]
-                    if entry["kind"] == "warning" and entry["text"].startswith("Second Look · ")
+                    if entry["kind"] == "warning" and entry["text"].startswith("Did You Though? · ")
                 ]
                 assert len(local_notes) == 1 and marker in local_notes[0] and not Fake.alerts, (
                     local_notes
@@ -502,7 +502,7 @@ trust_level = "trusted"
                         "turn/start",
                         {
                             "threadId": Fake.thread,
-                            "input": [{"type": "text", "text": "second-look " + command}],
+                            "input": [{"type": "text", "text": "did-you-though " + command}],
                         },
                     )
                     for _ in range(300):
@@ -517,7 +517,7 @@ trust_level = "trusted"
                     )
                     messages = [entry["text"] for run in Fake.runs[start:] for entry in run["entries"]]
                     if action == "peer":
-                        assert messages == ["Second Look · No current human note in this thread."]
+                        assert messages == ["Did You Though? · No current human note in this thread."]
                     if action == "why":
                         assert any("Keep the backup directory." in text for text in messages)
                     if action == "share":
@@ -529,7 +529,7 @@ trust_level = "trusted"
         finally:
             p.close()
     key = hashlib.sha256(th["thread"]["id"].encode()).hexdigest()[:24]
-    state = json.loads((home / "second-look" / f"thread-{key}.json").read_text())
+    state = json.loads((home / "did-you-though" / f"thread-{key}.json").read_text())
     print("warnings", Fake.alerts, "shared", Fake.forwarded, "calls", Fake.side)
     server.shutdown()
     server.server_close()
@@ -587,6 +587,15 @@ trust_level = "trusted"
         subprocess.run(setup, env=env, cwd=cwd, capture_output=True, check=True, timeout=10)
         assert json.loads(Fake.config.read_text()) == {"review_provider": "openai", "codex": cli}
         assert Fake.config.stat().st_mode & 0o077 == 0
+        # Renaming the plugin must preserve an existing opt-out on upgrade.
+        for switch in [None, "DID_YOU_THOUGH_LOCAL_ONLY", "SECOND_LOOK_LOCAL_ONLY"]:
+            mode_env = dict(env)
+            if switch:
+                mode_env[switch] = "1"
+            summary = json.loads(subprocess.check_output(
+                [script, "status", "mode-check"], env=mode_env, cwd=cwd, timeout=10
+            ))
+            assert summary["local_only"] is bool(switch)
         repeat = subprocess.run(setup, env=env, cwd=cwd, capture_output=True, timeout=10, check=False)
         assert repeat.returncode != 0
         assert json.loads(Fake.config.read_text()) == {"review_provider": "openai", "codex": cli}
@@ -601,8 +610,8 @@ trust_level = "trusted"
         assert not Fake.alerts and not Fake.forwarded and Fake.side == 1
     else:
         assert not Fake.alerts and Fake.forwarded and Fake.side == 2
-    run("plugin", "remove", "second-look@second-look-local")
-    run("plugin", "marketplace", "remove", "second-look-local")
+    run("plugin", "remove", "did-you-though@did-you-though-local")
+    run("plugin", "marketplace", "remove", "did-you-though-local")
     assert not script.exists()
     sandbox.cleanup()
     print("PASS", route)
