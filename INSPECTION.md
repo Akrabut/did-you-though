@@ -39,6 +39,8 @@ A custom gateway must already work with the CLI’s home configuration. Configur
 
 ## Settings
 
+Second Look returns a note through the originating chat's hook. Its reviewer uses a separate ephemeral process with hooks, completion callbacks, terminal alerts, desktop notifications and saved history disabled. Before starting a review, it checks those settings and skips the review if it cannot confirm them. The main chat keeps its normal notifications. Asking to share a note starts a normal turn in that chat.
+
 Settings live in `$CODEX_HOME/second-look/config.json`. Without `CODEX_HOME` the default directory is `~/.codex/second-look/`. `setup openai` creates the file without replacing existing settings. If you have an existing config, merge the intended settings by hand. Use private permissions and keep credentials out of this file.
 
 ```json

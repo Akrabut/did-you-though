@@ -137,6 +137,22 @@ pub(crate) fn check_destination(cfg: &Settings, provider: &str, config: &Value) 
     Ok(())
 }
 
+// A reviewer is private computation, never a second user-facing response.
+// Check the effective child settings before even starting its temporary thread.
+pub(crate) fn check_quiet(config: &Value) -> Result<()> {
+    if config["features"]["hooks"] != false
+        || !config["notify"].as_array().is_some_and(Vec::is_empty)
+        || config["history"]["persistence"] != "none"
+        || config["tui"]["notifications"] != false
+        || config["desktop"]["notifications-turn-mode"] != "off"
+        || config["desktop"]["notifications-permissions-enabled"] != false
+        || config["desktop"]["notifications-questions-enabled"] != false
+    {
+        return Err("review notifications not disabled");
+    }
+    Ok(())
+}
+
 pub(crate) fn check_identity(p: &Packet, result: &Value) -> Result<()> {
     if result["model"] != p.model || result["modelProvider"] != p.provider {
         return Err("model mismatch");
@@ -296,6 +312,10 @@ fn launch(cfg: &Settings, st: &Store, dir: &Path) -> Result<Child> {
         "history.persistence=\"none\"",
         "model_reasoning_effort=\"medium\"",
         "notify=[]",
+        "tui.notifications=false",
+        "desktop.notifications-turn-mode=\"off\"",
+        "desktop.notifications-permissions-enabled=false",
+        "desktop.notifications-questions-enabled=false",
     ] {
         cmd.args(["-c", setting]);
     }
@@ -421,10 +441,11 @@ impl Reviewer {
         let settings = conn.call("config/read", json!({"cwd":dir}))?;
         let loaded = &settings["config"];
         check_destination(cfg, &p.provider, loaded)?;
+        check_quiet(loaded)?;
         if loaded["mcp_servers"]
             .as_object()
             .is_some_and(|m| m.values().any(|x| x["enabled"] != false))
-            || ["hooks", "apps", "plugins", "shell_tool", "multi_agent"]
+            || ["apps", "plugins", "shell_tool", "multi_agent"]
                 .iter()
                 .any(|k| loaded["features"][k] != false)
         {

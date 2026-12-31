@@ -936,6 +936,32 @@ fn trust_is_bound_to_both_provider_and_endpoint() {
 }
 
 #[test]
+fn reviewer_requires_silent_channels_and_no_history() {
+    let quiet = json!({
+        "features":{"hooks":false}, "notify":[], "history":{"persistence":"none"},
+        "tui":{"notifications":false},
+        "desktop":{"notifications-turn-mode":"off", "notifications-permissions-enabled":false,
+            "notifications-questions-enabled":false}
+    });
+    assert!(model::check_quiet(&quiet).is_ok());
+    for (field, active) in [
+        ("/features/hooks", json!(true)),
+        ("/notify", json!(["notify-command"])),
+        ("/history/persistence", json!("save-all")),
+        ("/tui/notifications", json!(["agent-turn-complete"])),
+        ("/desktop/notifications-turn-mode", json!("always")),
+        ("/desktop/notifications-permissions-enabled", json!(true)),
+        ("/desktop/notifications-questions-enabled", json!(true)),
+    ] {
+        for value in [active, Value::Null] {
+            let mut cfg = quiet.clone();
+            *cfg.pointer_mut(field).unwrap() = value;
+            assert!(model::check_quiet(&cfg).is_err(), "{field}");
+        }
+    }
+}
+
+#[test]
 fn mismatched_reviewer_cannot_receive_the_task() {
     let p = Packet {
         model: "active".into(),

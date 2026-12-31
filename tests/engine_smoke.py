@@ -44,6 +44,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
     challenges = 0
     alerts: ClassVar[list] = []
     runs: ClassVar[list] = []
+    replies: ClassVar[list] = []
+    thread = None
     reply = threading.Event()
 
     def log_message(self, *args):
@@ -259,12 +261,18 @@ class RPC:
             self.buf += chunk
         line, _, self.buf = self.buf.partition(b"\n")
         obj = json.loads(line)
+        if obj.get("method") == "item/completed" and obj["params"]["item"]["type"] == "agentMessage":
+            assert obj["params"]["threadId"] == Fake.thread
+            Fake.replies.append(obj["params"]["turnId"])
         if obj.get("method") in ("hook/completed", "warning", "error", "turn/completed"):
             if obj.get("method") == "hook/completed":
+                if obj["params"]["run"]["entries"]:
+                    assert obj["params"]["threadId"] == Fake.thread
                 Fake.runs.append(obj["params"]["run"])
             elif obj.get("method") == "warning" and obj["params"]["message"].startswith(
                 "Second Look · "
             ):
+                assert obj["params"]["threadId"] == Fake.thread
                 Fake.alerts.append(obj["params"]["message"])
             elif obj.get("method") == "error":
                 print("error", str(obj)[:500])
@@ -316,7 +324,12 @@ def main():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     cfg = home / "config.toml"
+    # Turn callbacks go to a private test file. A reviewer must never invoke
+    # the host's notifier or add its assessment as an assistant response.
+    sink = root / "notify.sh"
+    sink.write_text("""printf '%s\\n' "$1" >> "$CODEX_HOME/completions.jsonl"\n""")
     cfg.write_text(f"""model = "fixture"
+notify = ["/bin/sh", {dump(str(sink))}]
 model_provider = "other_fixture"
 approval_policy = "never"
 sandbox_mode = "workspace-write"
@@ -419,7 +432,8 @@ trust_level = "trusted"
                     "sandbox": "workspace-write",
                 },
             )
-            p.request(
+            Fake.thread = th["thread"]["id"]
+            initial_turn = p.request(
                 "turn/start",
                 {
                     "threadId": th["thread"]["id"],
@@ -438,6 +452,7 @@ trust_level = "trusted"
                 if r.get("method") == "turn/completed":
                     break
             assert r.get("method") == "turn/completed" and r["params"]["turn"]["status"] == "completed"
+            expected_replies = [initial_turn["turn"]["id"]]
             time.sleep(0.15)
             assert Fake.count == 3
             assert Fake.forwarded == reminder
@@ -491,6 +506,7 @@ trust_level = "trusted"
                         )
                     if action == "share":
                         assert Fake.forwarded and Fake.count == initial + 1
+                        expected_replies.append(r["params"]["turn"]["id"])
                     else:
                         assert Fake.count == initial
 
@@ -500,6 +516,11 @@ trust_level = "trusted"
     print("warnings", Fake.alerts, "shared", Fake.forwarded, "calls", Fake.side)
     server.shutdown()
     server.server_close()
+    assert Fake.replies == expected_replies
+    completions = [json.loads(line) for line in (home / "completions.jsonl").read_text().splitlines()]
+    assert sorted((m["type"], m["thread-id"], m["turn-id"]) for m in completions) == sorted(
+        ("agent-turn-complete", Fake.thread, turn) for turn in expected_replies
+    )
     assert state["stats"]["last_model"] == ("" if local_only else model)
     assert Fake.other_provider == 0
     assert Fake.challenges == int(route in ("human", "veto", "final"))
