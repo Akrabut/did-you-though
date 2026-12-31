@@ -1,12 +1,15 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { parseNote, rendererExpression } from "./did-you-though.mjs";
+import { attach } from "./bridge.mjs";
 
 const legacy = "Second Look · The answer says tests passed. The latest recognized unittest run reported “FAILED (failures=1)”. Check the rerun before relying on it.";
 const release = "Did You Though? · Customers still can’t use the new export.\n- Revision `817` is live, but the flag is **off** for customer accounts.\n- Confirm access with a customer account before announcing the release.";
@@ -14,10 +17,10 @@ const chrome = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Conten
 const out = process.env.DID_YOU_THOUGH_PREVIEWS;
 let browser, testWarning;
 
-function runLocalCheck() {
-  const home = mkdtempSync(join(tmpdir(), "did-you-though-ui-"));
+const file = process.env.DID_YOU_THOUGH_BIN || fileURLToPath(new URL("../plugin/did-you-though", import.meta.url));
+function runLocalCheck(profile) {
+  const home = profile || mkdtempSync(join(tmpdir(), "did-you-though-ui-"));
   try {
-    const file = process.env.DID_YOU_THOUGH_BIN || fileURLToPath(new URL("../plugin/did-you-though", import.meta.url));
     const run = (op, hook_event_name, fields) => JSON.parse(execFileSync(file, [op], {
       input: JSON.stringify({ session_id: "test", turn_id: "turn", cwd: home, hook_event_name, ...fields }),
       env: { HOME: home, CODEX_HOME: home, DID_YOU_THOUGH_LOCAL_ONLY: "1" },
@@ -27,7 +30,7 @@ function runLocalCheck() {
     run("observe", "PostToolUse", { tool_name: "Bash", tool_input: { command: "python3 -m unittest" },
       tool_response: "Ran 3 tests in 0.015s\n\nFAILED (failures=1)" });
     return run("finish", "Stop", { last_assistant_message: "All tests passed." }).systemMessage;
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  } finally { if (!profile) rmSync(home, { recursive: true, force: true }); }
 }
 
 before(async () => {
@@ -38,7 +41,7 @@ before(async () => {
 after(() => browser?.close());
 
 // Standalone host fixture. No real Codex navigations, messages or clipboard access.
-async function fixture(t, { message, width = 744, dark = true, extras = [], type = "electron", persistent = false } = {}) {
+async function fixture(t, { message, width = 744, dark = true, extras = [], type = "electron", persistent = false, bridge = false } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 620 }, deviceScaleFactor: 2,
     reducedMotion: "reduce", colorScheme: dark ? "dark" : "light", offline: true });
   t.after(() => page.close());
@@ -46,7 +49,7 @@ async function fixture(t, { message, width = 744, dark = true, extras = [], type
   page.on("pageerror", e => errors.push(e.message));
   t.after(() => assert.deepEqual(errors, []));
   page.setDefaultTimeout(2400);
-  if (persistent) {
+  if (persistent || bridge) {
     // Give the offline fixture an isolated non-opaque origin for localStorage.
     await page.route("https://did-you-though.invalid/**", route => route.fulfill({
       contentType: "text/html", body: "<!doctype html><title>Local fixture</title>",
@@ -139,13 +142,40 @@ async function fixture(t, { message, width = 744, dark = true, extras = [], type
     }
     document.querySelector('[aria-label="Dismiss hook warning"]').onclick = () => document.querySelector("aside").remove();
   }, [message ?? testWarning, ...extras]);
-  const result = await page.evaluate(rendererExpression());
+  let result, home;
+  const signals = [];
+  if (bridge) {
+    home = mkdtempSync(join(tmpdir(), "did-you-though-profile-"));
+    t.after(() => rmSync(home, { recursive:true, force:true }));
+    assert.equal(runLocalCheck(home), testWarning);
+    const cdp = await page.context().newCDPSession(page);
+    const events = new EventEmitter();
+    cdp.on("Runtime.bindingCalled", params => {
+      signals.push(params.payload.split("/").slice(1).join("/"));
+      events.emit("message", {data:JSON.stringify({method:"Runtime.bindingCalled",params})});
+    });
+    const client = {
+      socket:{addEventListener:events.on.bind(events), removeEventListener:events.off.bind(events)},
+      closed: new Promise(resolve => page.once("close",resolve)),
+      evaluate:code => page.evaluate(code),
+      send:(method, params) => cdp.send(method, params),
+    };
+    const prior = process.env.CODEX_HOME;
+    try {
+      process.env.CODEX_HOME = home;
+      result = await attach(client, rendererExpression(), file,
+        bridge === "changed" ? "0".repeat(64) : createHash("sha256").update(readFileSync(file)).digest("hex"));
+    } finally {
+      if (prior === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = prior;
+    }
+  } else result = await page.evaluate(rendererExpression());
   const card = page.locator("[data-did-you-though-card]").first();
   const toggle = card.locator(".disclosure");
   const shot = async name => {
     if (out) await page.locator(".fixture").screenshot({ path: join(out, name + ".png") });
   };
-  return { page, card, toggle, shot, result };
+  return { page, card, toggle, shot, result, home, signals };
 }
 
 test("Rust hook to disclosure, keyboard, back to native dismissal", async t => {
@@ -592,7 +622,7 @@ test("icon hints explain the actual action without overlaying the text or duplic
   await expectHint(dismiss, "Dismiss warning");
   await expectHint(card.locator(".action").first(), "Prepare a reply in the main chat. Review the draft before sending.");
   await expectHint(card.getByRole("button", { name: "Side chat" }), "Start a side chat with this finding. Review the draft before sending.");
-  await expectHint(card.getByRole("button", { name: "Not useful" }), "Dismiss this finding and count it as not useful.");
+  await expectHint(card.getByRole("button", { name: "Not useful" }), "Dismiss this finding and give similar ones less priority.");
   assert.equal(await stats.evaluate(b => getComputedStyle(b, "::after").content), "none");
   assert.ok((await stats.boundingBox()).width <= 32);
   await stats.hover();
@@ -880,8 +910,12 @@ test("discard stays local if Codex disables its close button and a later warning
   assert.equal(counts.notUseful, 1);
 });
 
-test("the next Hook stats panel shows the discarded finding once in the nine button totals", async t => {
-  const { page, card, toggle } = await fixture(t, { persistent: true, extras: [release] });
+test("the next Hook stats panel shows the discarded finding once and reads profile cost", async t => {
+  const { page, card, toggle, home, signals } = await fixture(t, { bridge: true, extras: [release] });
+  writeFileSync(join(home,"did-you-though","usage.json"), JSON.stringify({
+    launches:4, usage_reports:4, input_tokens:28300, cached_tokens:12100, output_tokens:730,
+    priced_reports:4, estimated_nano_usd:163640000,
+  }),{mode:0o600});
   await toggle.click();
   await card.getByRole("button", { name: "Not useful" }).click();
   await page.locator("[data-did-you-though-card]:visible .disclosure").click();
@@ -889,7 +923,16 @@ test("the next Hook stats panel shows the discarded finding once in the nine but
   await stats.click();
   const section = page.locator(clickSection);
   await section.waitFor();
-  assert.equal(await section.locator("header strong").textContent(), "Did You Though? · Clicks");
+  await section.locator("[data-dyt-usage] small").waitFor();
+  const costs = await section.locator("[data-dyt-usage]").textContent();
+  assert.match(costs,/29,?030 tokens/);
+  assert.match(costs,/Est. API \$0.1636/);
+  assert.match(costs,/at no extra cost/);
+  assert.ok(signals.includes("usage"));
+  assert.equal(signals.filter(s => s.startsWith("not-useful ")).length,1);
+  assert.ok(signals.every(s=> /^(usage|not-useful [a-f0-9]{24})$/.test(s)));
+  await waitForScore(home,-2);
+  assert.equal(await section.locator(":scope > header strong").textContent(), "Did You Though? · Clicks");
   const values = await section.locator("dl > div").evaluateAll(rows => Object.fromEntries(
     rows.map(row => [row.querySelector("dt").textContent, row.querySelector("dd").textContent])));
   assert.deepEqual(values, {
@@ -906,4 +949,62 @@ test("the next Hook stats panel shows the discarded finding once in the nine but
       x: box.x - 20, y: box.y - 5, width: box.width + 40, height: box.height + 10,
     } });
   }
+});
+
+async function waitForScore(home, score) {
+  const path=join(home,"did-you-though","memory.json");
+  for(let i=0;i<80;i++){
+    if(existsSync(path) && JSON.parse(readFileSync(path,"utf8")).priorities.some(e=>e.topic==="verification"&&e.score===score))return;
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  assert.fail("Expected a local verification preference score of " + score);
+}
+
+for(const label of ["Chat in this session","New chat","Side chat"]) {
+  test(label + " signals weak interest only after a successful handoff",async t=>{
+    const {card,toggle,home,signals}=await fixture(t,{bridge:true});
+    await toggle.click();
+    await card.getByRole("button",{name:label}).click();
+    await waitForScore(home,1);
+    assert.equal(signals.length,1);
+    assert.match(signals[0],/^chat [a-f0-9]{24}$/);
+  });
+}
+
+test("a draft conflict and a synthetic click cannot train preferences",async t=>{
+  const {page,card,toggle,home,signals}=await fixture(t,{bridge:true});
+  await page.locator("main [data-codex-composer]").fill("Already working");
+  await toggle.click();
+  await card.getByRole("button",{name:"Not useful"}).evaluate(el=>el.click());
+  await card.getByRole("button",{name:"Chat in this session"}).click();
+  await card.locator("textarea").waitFor();
+  assert.deepEqual(signals,[]);
+  assert.deepEqual(JSON.parse(readFileSync(join(home,"did-you-though","memory.json"))).priorities,[]);
+  assert.equal((await readClicks(page)).here,1);
+});
+
+test("a changed helper keeps cards usable without reading or writing profile data",async t=>{
+  const {page,card,toggle,home}=await fixture(t,{bridge:"changed"});
+  const stats=await mountStats(page);
+  await toggle.click();
+  await stats.click();
+  await page.getByText(/Reviewer usage unavailable/).waitFor();
+  await card.getByRole("button",{name:"Not useful"}).click();
+  assert.equal(await card.isVisible(),false);
+  assert.deepEqual(JSON.parse(readFileSync(join(home,"did-you-though","memory.json"))).priorities,[]);
+});
+
+test("a partial editor paste is not a positive preference", async t => {
+  const {page,card,toggle,signals}=await fixture(t,{bridge:true});
+  await page.locator("[data-codex-composer]").evaluate(editor=>{
+    editor.addEventListener("paste",e=>{
+      e.preventDefault();
+      editor.textContent=e.clipboardData.getData("text/plain").split("\n")[0];
+    });
+  });
+  await toggle.click();
+  await card.getByRole("button",{name:"Chat in this session"}).click();
+  await card.locator("textarea").waitFor();
+  assert.deepEqual(signals,[]);
+  assert.equal((await readClicks(page)).here,1);
 });

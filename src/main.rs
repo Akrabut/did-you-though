@@ -1,5 +1,5 @@
 use evidence::Packet;
-use model::{Finding, Usage};
+use model::Finding;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use state::{Session, Settings, Store, Turn, hash, now};
@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use usage::Usage;
 
 #[macro_export]
 macro_rules! rx {
@@ -20,9 +21,13 @@ macro_rules! rx {
 }
 mod evidence;
 mod local;
+mod memory;
 mod model;
 mod policy;
 mod state;
+mod usage;
+#[cfg(windows)]
+mod windows;
 
 #[derive(Deserialize, Debug, Default)]
 #[serde(default)]
@@ -81,6 +86,17 @@ fn observe(store: &Store, e: &Event) -> io::Result<Value> {
         "UserPromptSubmit" => {
             store.update(|s| {
                 store.prune_locked();
+                if let Some(message) = memory::observe(store,s,&e.prompt) {
+                    s.turn.done=true;
+                    s.turn.lease.clear();
+                    return json!({"continue":false,"systemMessage":format!("Did You Though? · {message}")});
+                }
+                if e.prompt.trim() == "did-you-though usage" {
+                    s.turn.done = true;
+                    s.turn.lease.clear();
+                    let totals = store.usage().map(|u| u.summary()).unwrap_or_else(|_| "Usage unavailable".into());
+                    return json!({"continue":false,"systemMessage":format!("Did You Though? · All chats on this device\n{totals}")});
+                }
                 if let Some(result) = policy::command(s, &e.prompt) {
                     s.turn.done = true;
                     s.turn.lease.clear();
@@ -200,7 +216,13 @@ fn assess(
     p: &mut Packet,
 ) -> model::Response {
     let finish = e.hook_event_name == "Stop";
-    let focus = model::focus(st);
+    let mut focus = model::focus(st);
+    let hint = memory::hint(st);
+    if !hint.is_empty() {
+        focus.push_str(&format!(
+            "\nLearned category priorities (weak tie-breakers only): {hint}."
+        ));
+    }
     let text = model::prompt(p, &snapshot.notes, &focus, finish);
     let mut reviewer = model::Reviewer::open(cfg, st, p, deadline)?;
     recheck(st, cfg, snapshot, finish)?;
@@ -241,12 +263,8 @@ fn assess(
 
 fn account(s: &mut Session, usage: &Usage, model: &str) {
     let stats = &mut s.stats;
-    stats.launches += usage.launches;
     stats.last_model = model.to_owned();
-    stats.input_tokens = stats.input_tokens.saturating_add(usage.input);
-    stats.cached_tokens = stats.cached_tokens.saturating_add(usage.cached);
-    stats.output_tokens = stats.output_tokens.saturating_add(usage.output);
-    stats.usage_reports += usage.reports;
+    stats.usage.add(usage);
 }
 
 fn review(store: &Store, e: &Event, finish: bool) -> io::Result<Value> {
@@ -312,6 +330,10 @@ fn review(store: &Store, e: &Event, finish: bool) -> io::Result<Value> {
         let mut packet = Packet::read(e, home).map_err(|_| "no transcript")?;
         model = packet.model.clone();
         let decision = assess(e, store, &cfg, &snapshot, deadline, &mut usage, &mut packet)?;
+        // Never hold up an actionable finding to do maintenance.
+        if decision.is_none() {
+            memory::audit(store, &cfg, &snapshot, &packet, deadline, &mut usage);
+        }
         if let Some(f) = &decision
             && !finish
         {
@@ -340,6 +362,8 @@ fn complete(
 ) -> io::Result<Value> {
     store.update(|s| {
         account(s, usage, model);
+        // Accounting failures must not discard a useful finding.
+        let _ = store.add_usage_locked(usage);
         if s.turn.lease != snapshot.turn.lease {
             s.stats.stale += 1;
             return json!({});
@@ -418,8 +442,12 @@ fn run() -> io::Result<Value> {
         return Ok(json!({}));
     }
     let home = env::var_os("CODEX_HOME")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")))
+        .or_else(|| {
+            env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(|h| PathBuf::from(h).join(".codex"))
+        })
         .ok_or(io::ErrorKind::NotFound)?;
     if !home.is_absolute() {
         return Ok(json!({}));
@@ -430,6 +458,25 @@ fn run() -> io::Result<Value> {
         || env::var_os("SECOND_LOOK_LOCAL_ONLY").is_some();
     if mode == "setup" {
         return setup(&home);
+    }
+    if matches!(mode.as_str(), "usage" | "import-usage") {
+        let profile = Store::new(&home, "", true);
+        let all = if mode == "import-usage" {
+            profile.import_usage()?
+        } else {
+            profile.usage()?
+        };
+        return Ok(
+            json!({"scope":"profile","tokens":all.tokens(),"summary":all.summary(),"stats":all}),
+        );
+    }
+    if mode == "feedback" {
+        let args = env::args().skip(2).collect::<Vec<_>>();
+        let [action, digest] = args.as_slice() else {
+            return Ok(json!({"applied":false}));
+        };
+        let store = Store::new(&home, "", true);
+        return Ok(json!({"applied":memory::feedback(&store,digest,action)?}));
     }
     if mode == "status" {
         let sid = env::args()
@@ -461,12 +508,18 @@ fn run() -> io::Result<Value> {
 
 fn main() {
     // Malformed evidence and unavailable review services must never interrupt the user's task.
+    #[cfg(unix)]
     unsafe {
         libc::umask(0o077);
     }
     match run() {
         Ok(output) => println!("{output}"),
-        Err(e) if matches!(env::args().nth(1).as_deref(), Some("setup" | "status")) => {
+        Err(e)
+            if matches!(
+                env::args().nth(1).as_deref(),
+                Some("setup" | "status" | "usage" | "import-usage")
+            ) =>
+        {
             eprintln!("Did You Though? · {e}");
             std::process::exit(1);
         }

@@ -62,7 +62,7 @@ To disable model review during a task, set `local_only` or submit `did-you-thoug
 
 ## What the reviewer sees
 
-For shell commands inside `exec` without an explicit parent ID, the local 0.3.1 build uses the matching command completion in the same thread and turn to identify a single open `exec` call. The reviewer can see only the recorded, visible result of that call. It skips this background check if the parent is ambiguous or the visible result is missing.
+For shell commands inside `exec` without an explicit parent ID, the plugin uses the matching command completion in the same thread and turn to identify a single open `exec` call. The reviewer can see only the recorded, visible result of that call. It skips this background check if the parent is ambiguous or the visible result is missing.
 
 The [reader](src/evidence.rs) checks that the transcript belongs to the current local session and turn. It prioritizes the initial goal, recent directions and earlier constraints. It selects roughly 100 KB of visible text from the user, assistant and tools, plus focus preferences, previous notes and instructions. It reads older records for user goals and boundaries, and retains more detail from the most recent 8 MiB of the log. If a nested tool is represented by its parent shell command, the reader uses that recorded result. It never substitutes the raw unflushed tool response.
 
@@ -79,3 +79,29 @@ After a first change, a high-impact event or six tools, the background reviewer 
 Tool-backed answers and consequential decisions can receive a final check at `Stop`. The model deadlines are 62 seconds in the background and 30 seconds at completion. The outer hooks allow 75 and 40 seconds respectively. Standard human warnings have a two-minute cooldown. A distinct urgent event or a local contradiction can still surface. The reviewer never schedules a recurring job.
 
 Claude’s published `model.fork` contract supports reusing the session request prefix. Codex hooks do not expose that exact prefix. [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) depends on matching prefixes. Did You Though? follows the session model at medium reasoning effort and appends any challenge to the same short-lived reviewer thread. Reported cache hits apply to that reviewer. No main-chat cache savings are assumed.
+
+## Preference memory
+
+The local profile is shared across chats, including projects. `memory.json` stores up to five of seven general categories (scope, verification, release, architecture, decisions, assumptions and side effects), a score and age for each, and bounded counters for maintenance. No raw task text enters that file. Temporary evidence remains subject to the separate seven-day thread policy. `focus.md` is an independent file you control.
+
+A **Not useful** rating subtracts two points. Preparing a complete draft or explicitly sharing a note adds one. A later negative rating replaces the handoff on the same note. The helper looks for a digest match among recent local notes, checking up to 128 thread files. Opening the panel, copying, ordinary dismissal, incomplete drafts and mere silence carry no preference signal. A short, unambiguous standing request like “Always flag rollout gaps” can add two points. The parser skips long or quoted input and requests spanning several categories.
+
+Scores stay within −4 to +4. One point of strength fades every ten days. A priority needs two points of strength to reach the reviewer. Entries disappear after 30 days without reinforcement at the latest. Cleanup happens on activity. The main reviewer receives general category labels and directions only. Preferences can break ties and never authorize a tool or override stronger evidence.
+
+After 12 delivered human findings, a quiet model review with enough time left can reserve one memory check for the profile. This uses the active model in a fresh temporary thread with the same destination checks and tool restrictions. The additional prompt contains general categories, age, score and signal counts. Codex can supply its usual environment context. No chat excerpts or focus file are included in the maintenance prompt. The check runs within the normal hook deadline and gets at most 12 seconds. When memory is empty it skips the model entirely. Disabled memory and local-only operation do not run model checks.
+
+The model may propose softening or forgetting a priority. Rust rejects arbitrary text, unknown categories, duplicate changes and attempts to strengthen a preference. It applies changes only to stale or conflicted inferences, protects direct signals in the current window, and discards results if consent, session or memory changed while the request was running. Failures leave the scores intact and back off for an hour. `did-you-though memory clear` clears the profile and its maintenance counters. `did-you-though memory off` also disables future learning. The independent button counts remain.
+
+## Token accounting
+
+`did-you-though status` reports this chat. `did-you-though usage` and Hook stats report the profile. The latter includes quiet assessments, challenges, memory checks and reviews that never surface a warning. Local rules and button feedback add no model tokens. The profile file `usage.json` contains numeric aggregates only. It is independent of the seven-day note cleanup.
+
+The reviewer reads each completed turn’s last usage report. Total tokens are input plus output. Cached input is a subset of input, and reasoning tokens are already part of output. A missing report leaves the request unpriced. The dollar calculation for each request is
+
+```text
+((input − cached) × input rate + cached × cached rate + output × output rate) / 1,000,000
+```
+
+Rates are standard USD per million tokens, checked on 31 December 2026. See [OpenAI pricing](https://developers.openai.com/api/docs/pricing/), the [Astra](https://developers.openai.com/api/docs/models/gpt-6-astra), [Sol](https://developers.openai.com/api/docs/models/gpt-6-sol) and [GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4) model pages and the [exact table](src/usage.rs). Where applicable, a request above 272,000 input tokens uses the long-context rate. The estimate excludes separate cache writes, speed tiers, discounts and taxes. Plans may include usage at no extra cost.
+
+For unknown models or custom providers the tool still reports tokens and labels the price unavailable or partial. Imported data has a [separate caveat](MIGRATING.md). Future pricing changes require updating the table. The plugin makes no network request to look up prices.

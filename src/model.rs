@@ -5,13 +5,13 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::{fs::MetadataExt, process::CommandExt};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::{
     env, fs,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::{
-        fs::{DirBuilderExt, MetadataExt},
-        process::CommandExt,
-    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -41,14 +41,7 @@ pub struct Finding {
     pub evidence: Vec<Quote>,
 }
 
-#[derive(Default)]
-pub struct Usage {
-    pub input: u64,
-    pub cached: u64,
-    pub output: u64,
-    pub reports: u64,
-    pub launches: u64,
-}
+use crate::usage::Usage;
 
 pub type Response = Result<Option<Finding>>;
 
@@ -85,7 +78,16 @@ pub fn prompt(packet: &Packet, notes: &[Memo], focus: &str, final_check: bool) -
 
 pub(crate) fn binary(cfg: &Settings) -> Option<PathBuf> {
     fn valid(p: &Path) -> bool {
-        p.is_absolute() && p.is_file() && p.metadata().is_ok_and(|m| m.mode() & 0o111 != 0)
+        #[cfg(unix)]
+        {
+            p.is_absolute() && p.is_file() && p.metadata().is_ok_and(|m| m.mode() & 0o111 != 0)
+        }
+        #[cfg(windows)]
+        {
+            p.is_absolute()
+                && p.is_file()
+                && p.extension().is_some_and(|v| v.eq_ignore_ascii_case("exe"))
+        }
     }
     if let Some(p) = &cfg.codex {
         return valid(p).then(|| p.clone());
@@ -171,12 +173,9 @@ pub(crate) fn check_identity(p: &Packet, result: &Value) -> Result<()> {
 pub fn focus(store: &Store) -> String {
     let path = store.root.join("focus.md");
     if path.is_symlink()
-        || !path.metadata().is_ok_and(|m| {
-            m.len() <= 8192
-                && m.is_file()
-                && m.mode() & 0o022 == 0
-                && m.uid() == unsafe { libc::geteuid() }
-        })
+        || !path
+            .metadata()
+            .is_ok_and(|m| m.len() <= 8192 && m.is_file() && crate::state::trusted(&path, &m))
     {
         return String::new();
     }
@@ -187,6 +186,7 @@ pub fn focus(store: &Store) -> String {
 }
 
 static CANCEL: AtomicBool = AtomicBool::new(false);
+#[cfg(unix)]
 extern "C" fn cancelled(_signal: libc::c_int) {
     CANCEL.store(true, Ordering::Relaxed);
 }
@@ -196,6 +196,9 @@ type Result<T> = std::result::Result<T, &'static str>;
 /// Isolated for one assessment and its challenge. No daemon, history relay, or main-thread access.
 pub struct Reviewer {
     child: Child,
+    #[cfg(windows)]
+    _job: std::os::windows::io::OwnedHandle,
+    price_model: Option<String>,
     tx: SyncSender<Vec<u8>>,
     rx: Receiver<Vec<u8>>,
     deadline: Instant,
@@ -206,9 +209,12 @@ impl Drop for Reviewer {
     fn drop(&mut self) {
         if matches!(self.child.try_wait(), Ok(None)) {
             // The child is our own process-group leader. Do not signal a reaped process.
+            #[cfg(unix)]
             unsafe {
                 libc::killpg(self.child.id() as i32, libc::SIGTERM);
             }
+            #[cfg(windows)]
+            let _ = self.child.kill();
             for _ in 0..10 {
                 if let Ok(Some(_)) = self.child.try_wait() {
                     return;
@@ -216,6 +222,7 @@ impl Drop for Reviewer {
                 std::thread::sleep(Duration::from_millis(10));
             }
             if matches!(self.child.try_wait(), Ok(None)) {
+                #[cfg(unix)]
                 unsafe {
                     libc::killpg(self.child.id() as i32, libc::SIGKILL);
                 }
@@ -248,10 +255,11 @@ fn launch(cfg: &Settings, st: &Store, dir: &Path) -> Result<Child> {
     let executable = binary(cfg).ok_or("codex missing")?;
     let mut cmd = Command::new(&executable);
     let home = st.root.parent().ok_or("invalid home")?;
-    cmd.arg("app-server")
-        .env_clear()
-        .current_dir(dir)
-        .process_group(0);
+    cmd.arg("app-server").env_clear().current_dir(dir);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(windows)]
+    cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     for key in [
         "HOME",
         "TMPDIR",
@@ -269,6 +277,7 @@ fn launch(cfg: &Settings, st: &Store, dir: &Path) -> Result<Child> {
         }
     }
     // A user-selected npm shim may invoke node. Never search the caller's PATH.
+    #[cfg(unix)]
     let tools = env::join_paths([
         executable.parent().ok_or("codex path")?,
         Path::new("/opt/homebrew/bin"),
@@ -277,6 +286,29 @@ fn launch(cfg: &Settings, st: &Store, dir: &Path) -> Result<Child> {
         Path::new("/bin"),
     ])
     .map_err(|_| "codex path")?;
+    #[cfg(windows)]
+    let tools = {
+        for key in [
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "SYSTEMROOT",
+            "WINDIR",
+            "TMP",
+            "TEMP",
+            "PROGRAMDATA",
+        ] {
+            if let Some(value) = env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        let root = PathBuf::from(env::var_os("SYSTEMROOT").ok_or("missing SystemRoot")?);
+        env::join_paths([
+            executable.parent().ok_or("codex path")?,
+            &root.join("System32"),
+        ])
+        .map_err(|_| "codex path")?
+    };
     cmd.env("PATH", tools);
     cmd.env("DID_YOU_THOUGH_CHILD", "1").env("CODEX_HOME", home);
     for feature in [
@@ -322,6 +354,7 @@ fn launch(cfg: &Settings, st: &Store, dir: &Path) -> Result<Child> {
     }
     disable_mcp(&mut cmd, home)?;
     // The signal handler does not touch the child. The bounded RPC loop performs cleanup.
+    #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGTERM, cancelled as *const () as libc::sighandler_t);
     }
@@ -385,19 +418,14 @@ impl Reviewer {
             return Err("provider not selected");
         }
         let dir = st.root.join("reviewer");
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .recursive(true)
-            .create(&dir)
-            .map_err(|_| "review workspace")?;
-        if dir.is_symlink()
-            || !dir
-                .metadata()
-                .is_ok_and(|m| m.mode() & 0o022 == 0 && m.uid() == unsafe { libc::geteuid() })
-        {
-            return Err("review workspace");
-        }
+        crate::state::ensure_dir(&dir).map_err(|_| "review workspace")?;
         let mut child = launch(cfg, st, &dir)?;
+        #[cfg(windows)]
+        let job = crate::windows::job(&child).map_err(|_| {
+            let _ = child.kill();
+            let _ = child.wait();
+            "review job"
+        })?;
         let mut input = child.stdin.take().ok_or("reviewer input")?;
         let output = child.stdout.take().ok_or("reviewer output")?;
         // Separate pipes keep cancellation and deadlines live even on a blocked writer.
@@ -431,6 +459,9 @@ impl Reviewer {
         });
         let mut conn = Self {
             child,
+            #[cfg(windows)]
+            _job: job,
+            price_model: cfg.direct_openai().then(|| p.model.clone()),
             tx,
             rx,
             deadline,
@@ -470,11 +501,15 @@ impl Reviewer {
         input: &str,
         usage: &mut Usage,
     ) -> Result<Option<T>> {
+        let schema: Value =
+            serde_json::from_str(include_str!("schema.json")).map_err(|_| "schema")?;
+        decode(self.structured(input, usage, schema)?)
+    }
+
+    pub fn structured(&mut self, input: &str, usage: &mut Usage, schema: Value) -> Result<Value> {
         if self.deadline.saturating_duration_since(Instant::now()) < Duration::from_millis(800) {
             return Err("timeout");
         }
-        let schema: Value =
-            serde_json::from_str(include_str!("schema.json")).map_err(|_| "schema")?;
         let started=self.call("turn/start",json!({"threadId":self.thread,"input":[{"type":"text","text":input}],"effort":"medium","outputSchema":schema}))?;
         let tid = started["turn"]["id"].as_str().ok_or("no turn")?;
         usage.launches += 1;
@@ -509,24 +544,15 @@ impl Reviewer {
                     reported = Some(p["tokenUsage"]["last"].clone());
                 }
                 "turn/completed" if p["turn"]["id"] == tid => {
-                    if let Some(r) = reported
-                        && let Some(n) = r["inputTokens"].as_u64()
-                    {
-                        usage.reports += 1;
-                        usage.input = usage.input.saturating_add(n);
-                        usage.cached = usage
-                            .cached
-                            .saturating_add(r["cachedInputTokens"].as_u64().unwrap_or(0));
-                        usage.output = usage
-                            .output
-                            .saturating_add(r["outputTokens"].as_u64().unwrap_or(0));
+                    if let Some(r) = reported {
+                        usage.record(self.price_model.as_deref(), &r);
                     }
                     if p["turn"]["status"] != "completed" {
                         return Err("review unavailable");
                     }
                     let obj: Value = serde_json::from_str(&message.ok_or("missing answer")?)
                         .map_err(|_| "invalid response")?;
-                    return decode(obj);
+                    return Ok(obj);
                 }
                 "error" => return Err("review unavailable"),
                 _ => (),

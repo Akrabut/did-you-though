@@ -26,9 +26,7 @@ fi
 
 If both directories exist, keep them separate and review [the settings](INSPECTION.md#settings) before copying anything. To force local checks, set `DID_YOU_THOUGH_LOCAL_ONLY=1` in the environment that starts Codex. The old `SECOND_LOOK_LOCAL_ONLY` switch still suppresses model requests.
 
-## 3. Install the new plugin
-
-Follow the [installation steps](README.md#install), review the four hook commands and start a fresh session. The new chat command is `did-you-though status`. Check that the reported review mode is the one you want. If you kept your configuration, there is no need to run setup again.
+## 3. Prepare the new package
 
 For a source checkout, you can update the Git remote in place.
 
@@ -37,3 +35,9 @@ git remote set-url origin https://github.com/Akrabut/did-you-though.git
 git pull --ff-only
 ./build.sh
 ```
+
+For a prebuilt release, extract it and open its directory. If you moved the state directory, you can run `./plugin/did-you-though import-usage` **before the first review**. It collects token counters from the retained thread records once and refuses to overwrite an existing total. Old records only kept the last model per chat, so historical estimates can be imprecise when models changed. Missing models and ambiguous long requests stay unpriced. Expired records cannot be recovered.
+
+## 4. Register the new plugin
+
+Follow the [installation steps](README.md#install), review the four hook commands and start a fresh session. The new chat command is `did-you-though status`. Check that the reported review mode is the one you want. If you kept your configuration, there is no need to run setup again.

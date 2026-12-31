@@ -34,11 +34,13 @@ shell_cases = {
 }
 local_only = route == "local" or route in shell_cases
 reminder = route in ("model", "nested")
+audit = route in ("audit", "audit-clear")
 model = "gpt-6.3-astra" if route == "nested" else "gpt-5.4"
 
 
 class Fake(http.server.BaseHTTPRequestHandler):
     count = 0
+    audits = 0
     side = 0
     other_provider = 0
     forwarded = False
@@ -81,7 +83,21 @@ class Fake(http.server.BaseHTTPRequestHandler):
             ]
             text = inputs[-1]
             print("side", Fake.side, len(text), "challenge", text.startswith("Phase challenge"))
-            if text.startswith("Phase challenge"):
+            if text.startswith("Audit reviewer preferences."):
+                Fake.audits += 1
+                assert audit and Fake.audits == 1
+                # Codex can prepend its standard working-directory context.
+                assert all(n.startswith("<environment_context>") for n in inputs[:-1])
+                assert '"category":"release"' in text
+                assert "backup_dir" not in dump(data) and "conversation=" not in dump(data)
+                assert "Keep the backup directory" not in dump(data)
+                decision = {"repairs": [{"topic": "release", "action": "forget"}]}
+                if route == "audit-clear":
+                    Fake.memory.write_text(dump({"disabled": True}))
+            elif audit:
+                assert "conversation=" in text
+                decision = {"finding": None}
+            elif text.startswith("Phase challenge"):
                 Fake.challenges += 1
                 decision = {"finding": None if route == "veto" else "confirm"}
             elif "conversation=" in text and ('"at_completion":true' in text) == (route == "final"):
@@ -388,6 +404,17 @@ trust_level = "trusted"
         (cwd / "production-check.txt").write_text("backup_dir is unset after the latest patch.\n")
     (home / "did-you-though").mkdir(exist_ok=True, mode=0o700)
     Fake.config = home / "did-you-though/config.json"
+    Fake.memory = home / "did-you-though/memory.json"
+    if audit:
+        # Tentative release signal with both positive and negative feedback.
+        signals = [{"handoffs": 0, "discarded": 0, "direct": 0} for _ in range(7)]
+        signals[2].update({"handoffs": 1, "discarded": 1})
+        Fake.memory.write_text(dump({
+            "shown": 12,
+            "priorities": [{"topic": "release", "score": -1, "day": int(time.time()) // 86400}],
+            "signals": signals,
+        }))
+        Fake.memory.chmod(0o600)
     if not local_only:
         endpoint = "different" if route == "wrong-endpoint" else "v1"
         Fake.config.write_text(
@@ -539,11 +566,26 @@ trust_level = "trusted"
         ("agent-turn-complete", Fake.thread, turn) for turn in expected_replies
     )
     assert state["stats"]["last_model"] == ("" if local_only else model)
+    if Fake.side:
+        usage = json.loads((home / "did-you-though/usage.json").read_text())
+        assert usage["launches"] == Fake.side == usage["usage_reports"]
+        assert usage["input_tokens"] == 25 * Fake.side
+        assert usage["output_tokens"] == 5 * Fake.side
+        assert usage["priced_reports"] == 0  # Custom provider, not a known public rate.
+        assert all(usage[k] == state["stats"][k] for k in usage)
+        assert all(type(v) is int for v in usage.values())
     assert Fake.other_provider == 0
     assert Fake.challenges == int(route in ("human", "veto", "final"))
     if route != "wrong-endpoint":
         assert state["stats"]["failures"] == 0
-    if route == "human":
+    if audit:
+        memory = json.loads(Fake.memory.read_text())
+        assert not Fake.alerts and not Fake.forwarded and Fake.audits == 1
+        if route == "audit-clear":
+            assert memory == {"disabled": True}
+        else:
+            assert memory["priorities"] == [] and memory["checks"] == 1 and memory["shown"] == 0
+    elif route == "human":
         assert (
             len(Fake.alerts) >= 1
             and Fake.forwarded
@@ -629,6 +671,8 @@ if __name__ == "__main__":
             "wrong-endpoint",
             "veto",
             "final",
+            "audit",
+            "audit-clear",
         ):
             subprocess.run(
                 [sys.executable, "-B", __file__, test],

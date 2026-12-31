@@ -12,15 +12,17 @@ Hover over an icon or focus it with the keyboard to see its action. The chevron�
 
 The card and tooltips follow the app’s active theme, including custom fonts, sizes, colors and accents. The hints stay within the left and right edges of the card.
 
-Choose **Not useful** in the expanded action row to dismiss the finding and record one **Not useful** click. The **×** dismisses without marking it as unhelpful. If Codex groups several warnings in the same banner, **Not useful** hides only the selected finding. It leaves your draft alone, sends nothing and has no effect on future reviews.
+Choose **Not useful** in the expanded action row to dismiss the finding and record one **Not useful** click. The **×** dismisses without marking it as unhelpful. If Codex groups several warnings in the same banner, **Not useful** hides only the selected finding. With [preference memory](../INSPECTION.md#preference-memory) on, this lowers the weight of similar findings. A successful chat handoff is a weaker signal of interest. Neither action submits a chat or sends a feedback request to a model.
 
-### Button counts
+### Button counts and usage
 
-Open the native **Hook stats** icon on a finding to see **Did You Though? · Clicks** between Codex’s run totals and run history. The nine totals cover the three chat actions, Not useful, copy, expand, collapse, dismiss and Hook stats itself. Opening this dialog counts immediately. Each **Not useful** click increments just its own total. Use the next finding to check the count after closing the current one.
+Open the native **Hook stats** icon on a finding to see **Did You Though? · Clicks** between Codex’s run totals and run history. The nine totals cover the three chat actions, Not useful, copy, expand, collapse, dismiss and Hook stats itself. Opening this dialog counts immediately. Each **Not useful** click increments just its own button total. Use the next finding to check the count after closing the current one.
 
 ![Button totals from an isolated test profile.](../docs/screenshots/clicks.png)
 
 The counts start when this feature is installed. They include mouse clicks and keyboard button activations, even if the requested action cannot finish. Hover, focus, Escape, programmatic clicks and redraws do not count. The totals span chats in this local Codex app profile. They contain only numbers under the fixed action names in the local storage key `did-you-though.button-clicks.v1`. No events, thread IDs, timestamps or content are recorded or sent. Clearing app storage clears the totals. If local storage is unavailable, the panel indicates that counts last for this window only.
+
+The panel also loads [reviewer token totals and estimated API cost](../INSPECTION.md#token-accounting) across this profile. If the local helper is unavailable, the rest of the dialog still works. The chat command `did-you-though usage` reports the same profile totals.
 
 ### Chat actions
 
@@ -45,7 +47,16 @@ node desktop/full-width.mjs check
 
 Start the next desktop session through Codex Full Width. Run `node desktop/full-width.mjs remove` to restore the saved launcher, then relaunch. An existing window retains its in-memory UI until reload. Starting the app directly, reloading the renderer or replacing Full Width can leave only the text version. Older test, PR and read-only warnings are supported in the card. Other unstructured warnings stay as text.
 
-The adapter adds a small optional step after the existing renderer check, on the same connection. It checks the local renderer script’s SHA-256 digest before running it. The adapter itself opens no port and adds no service. It runs no model, reads no clipboard contents, creates no thread on receipt and emits no notification. It formats only matching paragraphs in the hook warning above the thread composer. Its Markdown subset creates text, strong emphasis, inline code and list elements. Links and HTML remain inert. Application UI updates can change the selectors. The underlying text still works if the optional UI is unavailable.
+## Local connection
+
+The adapter supports the [published Full Width launcher at b2602ca](https://github.com/Akrabut/codex-full-width/tree/b2602caf13528b5abe692b986e2d81a6403e1eec) and a checked variant with a startup readiness check. Read [Full Width’s security notes](https://github.com/Akrabut/codex-full-width/blob/b2602caf13528b5abe692b986e2d81a6403e1eec/SECURITY.md) before installing. This option is for users comfortable with local debugging access.
+
+After Full Width verifies the app and its primary renderer, the adapter keeps that existing connection open for the window’s lifetime. The launcher process stays alive to receive two kinds of events. It does not open another port, poll the app, or install a login service.
+
+- Opening Hook stats requests numeric totals from a local copy of the Rust executable. Only allowlisted numbers go back to the renderer.
+- A completed chat draft or **Not useful** sends the action and a short digest of the displayed finding. The Rust helper checks that digest against recent, locally stored human findings before updating a category score. It ignores unknown, expired, muted and repeated signals. An older warning whose wording has changed may have no matching receipt.
+
+The launcher verifies the renderer and helper digests. It accepts no command line, path, chat text or category from the UI. It runs the helper directly without a shell. The helper does not request a model or post a notification. The card formats matching hook paragraphs as text, emphasis, inline code and lists. Links and HTML stay inert. If an app update changes the controls, the underlying text warning remains available.
 
 ## Tests
 

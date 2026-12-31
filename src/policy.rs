@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 // This is both the native, readable warning and the desktop card's source.
 // Keep raw evidence behind an explicit "why" or "share" request.
-fn message(n: &Memo) -> String {
+pub(super) fn message(n: &Memo) -> String {
     let mut text = n.summary.clone();
     for point in &n.details {
         text.push_str("\n- ");
@@ -227,6 +227,7 @@ pub fn deliver(s: &mut Session, f: Finding) -> Value {
             .collect(),
         state: "sent".to_string(),
         urgent: f.urgent,
+        feedback: 0,
     };
     let out = if n.route == "human" {
         s.last_human = at;
@@ -295,15 +296,16 @@ pub fn command(s: &mut Session, text: &str) -> Option<Value> {
         }
         "status" => {
             return Some(reply(&format!(
-                "Human notes {} · Model reminders {} · Review requests {} · Latest outcome {}.",
+                "Human notes {} · Model reminders {} · Review requests {} · Latest outcome {}.\n{}",
                 s.stats.human,
                 s.stats.model,
-                s.stats.launches,
+                s.stats.usage.launches,
                 if s.stats.last_outcome.is_empty() {
                     "none"
                 } else {
                     &s.stats.last_outcome
-                }
+                },
+                s.stats.usage.summary()
             )));
         }
         "why" | "share" | "known" | "dismiss" => {}

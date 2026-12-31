@@ -1,11 +1,33 @@
 // A single short, local transaction coordinates parallel hooks. Never hold it across inference.
+#[cfg(windows)]
+pub(crate) use crate::windows::trusted;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[cfg(unix)]
+pub(crate) fn trusted(_path: &Path, m: &fs::Metadata) -> bool {
+    m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o022 == 0
+}
+
+pub(crate) fn ensure_dir(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.recursive(true).create(path)?;
+    let m = fs::symlink_metadata(path)?;
+    if !m.is_dir() || !trusted(path, &m) {
+        return Err(io::Error::other("Untrusted state directory"));
+    }
+    Ok(())
+}
 
 pub fn now() -> u64 {
     SystemTime::now()
@@ -34,13 +56,20 @@ pub struct Memo {
     pub proof: Vec<String>,
     pub state: String,
     pub urgent: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub feedback: i8,
+}
+
+fn is_zero(value: &i8) -> bool {
+    *value == 0
 }
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Stats {
     pub observed: u64,
-    pub launches: u64,
+    #[serde(flatten)]
+    pub usage: crate::usage::Usage,
     pub checked: u64,
     pub suppressed: u64,
     pub stale: u64,
@@ -50,10 +79,6 @@ pub struct Stats {
     pub model: u64,
     pub forwarded: u64,
     pub dismissed: u64,
-    pub input_tokens: u64,
-    pub cached_tokens: u64,
-    pub output_tokens: u64,
-    pub usage_reports: u64,
     pub last_model: String,
     pub last_outcome: String,
 }
@@ -110,6 +135,14 @@ pub struct Settings {
 }
 
 impl Settings {
+    pub fn direct_openai(&self) -> bool {
+        self.review_provider.as_deref() == Some("openai")
+            && self
+                .review_base_url
+                .as_deref()
+                .is_none_or(|url| url.trim_end_matches('/') == "https://api.openai.com/v1")
+    }
+
     pub fn enabled(&self, finish: bool) -> bool {
         !self.local_only
             && self.review_provider.is_some()
@@ -128,15 +161,10 @@ pub struct Store {
     force_local: bool,
 }
 
-fn private_file<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
+pub(super) fn private_file<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
-        Ok(m)
-            if m.is_file()
-                && m.len() < 2_000_000
-                && m.uid() == unsafe { libc::geteuid() }
-                && m.mode() & 0o022 == 0 =>
-        {
+        Ok(m) if m.is_file() && m.len() < 2_000_000 && trusted(path, &m) => {
             Ok(serde_json::from_slice(&fs::read(path)?)?)
         }
         _ => Err(io::Error::other("Invalid local file")),
@@ -169,25 +197,22 @@ impl Store {
         private_file(&self.path())
     }
     pub fn ensure_dir(&self) -> io::Result<()> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.root)?;
-        let m = fs::symlink_metadata(&self.root)?;
-        if !m.is_dir() || m.mode() & 0o022 != 0 || m.uid() != unsafe { libc::geteuid() } {
-            return Err(io::Error::other("Untrusted state directory"));
-        }
-        Ok(())
+        ensure_dir(&self.root)
     }
-    pub fn update<T>(&self, f: impl FnOnce(&mut Session) -> T) -> io::Result<T> {
+    pub fn locked<T>(&self, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
         self.ensure_dir()?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(self.root.join("state.lock"))?;
+        let mut options = OpenOptions::new();
+        options.create(true).write(true).truncate(false);
+        #[cfg(unix)]
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        #[cfg(windows)]
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+        let path = self.root.join("state.lock");
+        let lock = options.open(&path)?;
+        #[cfg(windows)]
+        if !trusted(&path, &lock.metadata()?) {
+            return Err(io::Error::other("Untrusted state lock"));
+        }
         let start = Instant::now();
         while lock.try_lock().is_err() {
             if start.elapsed() > Duration::from_millis(400) {
@@ -195,15 +220,26 @@ impl Store {
             }
             std::thread::sleep(Duration::from_millis(4));
         }
-        let mut s = self.get()?;
-        s.notes.retain(|n| n.when.saturating_add(7 * 86400) > now());
-        let result = f(&mut s);
-        s.touched = now();
-        s.notes.truncate(16);
-        self.save(&self.path(), &serde_json::to_vec(&s)?)?;
-        Ok(result)
+        let result = work();
+        drop(lock);
+        result
     }
-    fn save(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    pub fn update<T>(&self, f: impl FnOnce(&mut Session) -> T) -> io::Result<T> {
+        self.locked(|| {
+            let mut s = self.get()?;
+            s.notes.retain(|n| n.when.saturating_add(7 * 86400) > now());
+            let previous_human = s.stats.human;
+            let result = f(&mut s);
+            s.touched = now();
+            s.notes.truncate(16);
+            self.save(&self.path(), &serde_json::to_vec(&s)?)?;
+            if s.stats.human > previous_human {
+                let _ = crate::memory::delivered_locked(self);
+            }
+            Ok(result)
+        })
+    }
+    pub(super) fn save(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
         file.write_all(bytes)?;
         file.persist(path).map_err(|e| e.error)?;

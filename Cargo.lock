@@ -68,6 +68,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml_edit",
+ "windows-sys",
 ]
 
 [[package]]

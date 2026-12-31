@@ -49,7 +49,7 @@ export function parseNote(raw) {
 
 // One bounded set of totals per local app profile. No thread identifiers,
 // quoted text, timestamps or individual events are stored.
-function clickStats() {
+function clickStats(report) {
   const key = "did-you-though.button-clicks.v1";
   const labels = {
     here: "Chat in this session", expand: "Expand", copy: "Copy finding",
@@ -81,6 +81,40 @@ function clickStats() {
       catch { persistent = false; }
     }
   }
+  let currentUsage;
+  function usage(data) {
+    if (!currentUsage?.isConnected) return;
+    const fields = ["launches","usage_reports","input_tokens","cached_tokens","output_tokens","priced_reports","estimated_nano_usd"];
+    const valid = fields.every(k => Number.isSafeInteger(data?.[k]) && data[k] >= 0);
+    const region = currentUsage;
+    region.replaceChildren();
+    if (!valid || data.cached_tokens > data.input_tokens || data.priced_reports > data.usage_reports || data.usage_reports > data.launches) {
+      region.textContent = "Reviewer usage unavailable. Try did-you-though usage.";
+      return;
+    }
+    const { launches, usage_reports: reports, input_tokens: input, cached_tokens: cached,
+      output_tokens: output, priced_reports: priced, estimated_nano_usd: amount } = data;
+    const row = document.createElement("header");
+    const title = document.createElement("strong");
+    title.textContent = "Reviewer usage";
+    const cost = document.createElement("b");
+    if (!launches) cost.textContent = "Est. API $0.00";
+    else if (!priced) cost.textContent = "API estimate unavailable";
+    else {
+      const price = amount > 0 && amount < 100000 ? "<$0.0001" : "$" + (amount / 1e9).toFixed(4);
+      cost.textContent = "Est. API " + price + (priced < launches ? " for " + priced + "/" + launches + " requests" : "");
+    }
+    row.append(title,cost);
+    const tokens = document.createElement("div");
+    tokens.textContent = !reports && launches ? "Token usage unavailable" :
+      (input + output).toLocaleString() + " tokens · " + input.toLocaleString() + " in (" +
+      cached.toLocaleString() + " cached) · " + output.toLocaleString() + " out";
+    if (reports < launches) tokens.textContent += " · " + reports + "/" + launches + " requests reported";
+    const disclaimer = document.createElement("small");
+    disclaimer.textContent = "Across chats in this profile. Your plan may include this at no extra cost." +
+      (data.historical_estimates ? " Earlier estimates use the last reported model per chat." : "");
+    region.append(row, tokens, disclaimer);
+  }
   function section() {
     read();
     const block = document.createElement("section");
@@ -103,12 +137,26 @@ function clickStats() {
       list.append(row);
     }
     block.append(head, list);
+    if (report) {
+      const region = document.createElement("div");
+      region.dataset.dytUsage = "";
+      region.textContent = "Loading reviewer usage…";
+      currentUsage = region;
+      block.append(region);
+      queueMicrotask(() => {
+        if (!region.isConnected) return;
+        try { report("usage"); } catch { usage(null); }
+        setTimeout(() => {
+          if (currentUsage === region && !region.firstElementChild) usage(null);
+        }, 2500);
+      });
+    }
     return block;
   }
-  return { record, section };
+  return { record, section, usage };
 }
 
-function renderCard(host, note, css, { onFollowUp, onDiscard, record }) {
+function renderCard(host, note, css, { onFollowUp, onDiscard, record, learn }) {
   const shadow = host.attachShadow({ mode: "open" });
   const node = (tag, cls, text) => {
     const el = document.createElement(tag);
@@ -202,7 +250,7 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record }) {
     ["here", "Chat in this session", "Prepare a reply in the main chat"],
     ["new", "New chat", "Start a new chat with this finding"],
     ["side", "Side chat", "Start a side chat with this finding"],
-    ["notUseful", "Not useful", "Dismiss this finding and count it as not useful."],
+    ["notUseful", "Not useful", "Dismiss this finding and give similar ones less priority."],
   ]) {
     const action = node("button", "action");
     action.type = "button";
@@ -212,6 +260,7 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record }) {
       if (!event.isTrusted || !host.isConnected || host.hidden || body.inert || row.hasAttribute("aria-busy")) return;
       record(event, key);
       if (key === "notUseful") {
+        learn("not-useful");
         onDiscard();
         return;
       }
@@ -219,6 +268,10 @@ function renderCard(host, note, css, { onFollowUp, onDiscard, record }) {
       feedback.hidden = true;
       try {
         const outcome = await onFollowUp(key, draft);
+        if (outcome === true) {
+          learn("chat");
+          return;
+        }
         if (!outcome || !host.isConnected || body.inert) return;
         // Offer a selectable draft locally. Never replace or append to someone’s work.
         selectText(outcome, draft);
@@ -442,8 +495,9 @@ async function followUp(host, action, draft, lifetime) {
       if (!selection?.isCollapsed || !target.contains(selection.anchorNode)) return unavailable;
       document.execCommand("insertText", false, draft);
     }
-    const lead = draft.split("\n", 1)[0];
-    return await wait(() => target.isConnected && target.textContent.includes(lead), 500) ? null : unavailable;
+    const lines = draft.split("\n").filter(Boolean);
+    return await wait(() => target.isConnected && lines.every(line => target.textContent.includes(line)), 500)
+      ? true : unavailable;
   }
   try {
     const result = await prepare();
@@ -460,7 +514,7 @@ const globalStyles = `
     --dyt-rule: var(--color-border-primary-outline, color-mix(in srgb, currentColor 12%, transparent));
     --dyt-label: var(--color-text-secondary, color-mix(in srgb, currentColor 70%, transparent));
     container: did-you-though-counts / inline-size;
-    flex: 0 1 auto; min-height: 0; max-height: min(32vh, 22rem);
+    flex: 0 1 auto; min-height: 0; max-height: min(40vh, 22rem);
     margin-block-start: 12px; padding-block: 12px; border-block: 1px solid var(--dyt-rule);
     font: inherit; font-size: var(--text-sm, .94em); line-height: 1.45;
     overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
@@ -471,6 +525,13 @@ const globalStyles = `
   [data-did-you-though-counts] header { flex-wrap: wrap; row-gap: 0; margin-bottom: .55em }
   [data-did-you-though-counts] header strong { font-weight: 570 }
   [data-did-you-though-counts] header span { color: var(--dyt-label); font-size: var(--text-xs, .9em) }
+  [data-dyt-usage] {
+    margin-top: .75em; padding-top: .75em; border-top: 1px solid var(--dyt-rule);
+    font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  }
+  [data-dyt-usage] header { margin-bottom: .2em }
+  [data-dyt-usage] b { font-weight: 550 }
+  [data-dyt-usage] small { display: block; margin-top: .25em; color: var(--dyt-label); font-size: var(--text-xs, .9em) }
   [data-did-you-though-counts] dl {
     display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr) minmax(0, .9fr);
     gap: .3em 2em; margin: 0;
@@ -681,7 +742,7 @@ const cardStyles = `
   @media (forced-colors: active) { button { border: 1px solid ButtonText } }
 `;
 
-function install(parse, render, follow, styles, componentStyles, createStats) {
+function install(parse, render, follow, styles, componentStyles, createStats, report) {
   if (window.top !== window || document.documentElement.dataset.codexWindowType !== "electron")
     return { ok: false, code: "unsupported-window" };
   const key = Symbol.for("did-you-though.desktop");
@@ -689,7 +750,7 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
   const footer = "[data-thread-scroll-footer]";
   const selector = footer + ' [role="status"] ' + paragraph;
   const cards = new Map();
-  const clicks = createStats();
+  const clicks = createStats(report);
   const lifetime = new AbortController();
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(styles);
@@ -892,6 +953,15 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
     host.setAttribute("data-did-you-though-card", "");
     render(host, note, componentStyles, {
       record: clicks.record,
+      async learn(action) {
+        if (!report || lifetime.signal.aborted) return;
+        try {
+          const value = [note.summary, ...note.details.map(s => "- " + s)].join("\n");
+          const sum = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+          const id = Array.from(new Uint8Array(sum, 0, 12), b => b.toString(16).padStart(2, "0")).join("");
+          if (!lifetime.signal.aborted) report(action + " " + id);
+        } catch { /* Feedback is optional. Never interrupt a chat or dismissal. */ }
+      },
       onFollowUp: (action, draft) => follow(host, action, draft, lifetime.signal),
       onDiscard() {
         // The native X clears the whole banner. Keep sibling warnings visible
@@ -951,6 +1021,7 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet);
     delete globalThis[key];
   };
+  globalThis[key].usage = clicks.usage;
   try {
     document.querySelectorAll(selector).forEach(inspect);
     observer.observe(document.body, { subtree: true, childList: true, characterData: true });
@@ -962,5 +1033,5 @@ function install(parse, render, follow, styles, componentStyles, createStats) {
 }
 
 export function rendererExpression() {
-  return `(${install})(${parseNote},${renderCard},${followUp},${JSON.stringify(globalStyles)},${JSON.stringify(cardStyles)},${clickStats})`;
+  return `(${install})(${parseNote},${renderCard},${followUp},${JSON.stringify(globalStyles)},${JSON.stringify(cardStyles)},${clickStats},typeof reportDidYouThough === "function" ? reportDidYouThough : null)`;
 }

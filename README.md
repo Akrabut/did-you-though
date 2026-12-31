@@ -22,22 +22,33 @@ The CLI and standard desktop app show a text warning. The **optional macOS card*
 
 ![Collapsed warning showing one failed test, with expand, copy and close controls.](docs/screenshots/collapsed.png)
 
-Expand the card for up to three supporting points. **Chat in this session**, **New chat** and **Side chat** put an editable quote in the chosen composer. You decide whether to send it. **Not useful** closes that finding and adds one local count. The × dismisses without rating it.
+Expand the card for up to three supporting points. **Chat in this session**, **New chat** and **Side chat** put an editable quote in the chosen composer. You decide whether to send it. **Not useful** closes the finding and gives similar suggestions less weight when memory is on. The × dismisses without rating it. The adapter keeps the launcher connected while Codex runs to [pass local feedback and usage totals](desktop/README.md#local-connection).
 
-<details>
-<summary>See button counts in Hook stats</summary>
+### What did the reviews cost?
 
-![Sample Hook stats with two expansions, one Not useful click and one stats view.](docs/screenshots/clicks.png)
+Hook stats shows button counts, reviewer tokens and estimated API cost. These screenshots use sample conversations and counts.
 
-The nine totals are local to your Codex app profile. They contain no chat text, timestamps or thread IDs. The rating does not train a model or change future reviews. These screenshots use test conversations and sample counts.
+![Hook stats with nine local click counts, 29,030 reviewer tokens and an estimated API cost of $0.1636.](docs/screenshots/clicks.png)
 
-</details>
+**Your plan may include this usage at no additional charge.** The estimate uses [standard OpenAI API rates](https://developers.openai.com/api/docs/pricing/) for recognized models. Cached tokens are part of the input total and use the cached rate. The display identifies partial coverage when a provider, model or usage report is missing. [Pricing assumptions](INSPECTION.md#token-accounting)
+
+## A small memory you control
+
+The plugin can remember up to **five review priorities** on this device. It stores category scores, ages and a few counters. It never copies names, quotes, code or chat history into this memory.
+
+- **Not useful** is a strong negative signal. Preparing a complete chat draft or explicitly sharing a finding is a weak positive signal. Two different findings can establish a preference. Repeat clicks on one finding do not add weight.
+- Clear requests such as “Always flag rollout gaps” can give a category priority. Recent feedback matters more. Scores fade every ten days and expire within 30 days.
+- After **12 human suggestions**, the next quiet, opted-in review with enough time can check the memory in a separate temporary model thread. It gets scores, ages and feedback totals, with the normal Codex environment context. It can soften conflicting inferences or remove stale ones. It cannot add facts, change your focus file or silence direct contradictions. No model call is needed when the memory is empty.
+
+Type `did-you-though memory` to see what the reviewer learned. `did-you-though memory off` clears it and stops learning across this profile. Local checks work independently of memory. [How the scores and checks work](INSPECTION.md#preference-memory)
 
 ## Install
 
-Use a recent Codex CLI on macOS or Linux. If you installed the previous release, [migrate it first](MIGRATING.md) to avoid running both plugins.
+Use a recent Codex CLI on [macOS or Linux](#macos-and-linux) or [Windows x64](#windows-x64-experimental). If you installed the previous release, [migrate it first](MIGRATING.md) to avoid running both plugins.
 
-**With a prebuilt package**, download the matching archive from [Releases](https://github.com/Akrabut/did-you-though/releases/latest), extract it and open the directory that contains this README. Choose `macos-arm64` for Apple silicon or `linux-arm64` or `linux-x86_64` for Linux with glibc. The Apple silicon executable is ad hoc signed and has no Apple notarization.
+### macOS and Linux
+
+**With a prebuilt package**, download the matching archive from [Releases](https://github.com/Akrabut/did-you-though/releases/latest), extract it and open the directory that contains this README. Choose `macos-arm64` for Apple silicon. Linux builds use glibc and come in `linux-arm64` and `linux-x86_64` variants. The Apple silicon executable is ad hoc signed and has no Apple notarization.
 
 **From source**, use Rust 1.91 or newer. The Git checkout needs this build step.
 
@@ -58,11 +69,27 @@ Start a new session. In `/hooks` in the CLI or **Settings → Hooks** in the des
 
 **Want the cards in the screenshots?** Follow the [desktop setup](desktop/README.md#install-or-remove) if you already use the supported Full Width launcher on macOS. Text warnings work without it.
 
+### Windows x64 (experimental)
+
+**This build has not been tested on a live Windows system.** The release includes an unsigned Windows executable. The [verification notes](EVALUATION.md#windows) describe the Wine and PowerShell checks. It uses native PowerShell hooks and shows text warnings. The interactive card is macOS-only.
+
+1. Download `did-you-though-v0.4.0-windows-x86_64.zip` from [Releases](https://github.com/Akrabut/did-you-though/releases/latest). Extract the entire directory somewhere permanent.
+2. In PowerShell, open the directory containing this README and run `.\install.ps1`. To build from a source checkout instead, install Rust 1.91 or newer and the Windows build tools, then run `.\install.ps1 -FromSource`.
+3. Start a new Codex session. Review the four hooks in `/hooks` or **Settings → Hooks** and submit `did-you-though status`. Local checks are the default.
+
+For a standard direct OpenAI account, the optional reviewer needs an absolute path to the actual `codex.exe`. Read the data and provider guidance below first. Replace the example path with your own.
+
+```powershell
+.\plugin\did-you-though.exe setup openai 'C:\Tools\Codex\codex.exe'
+```
+
+If you use Codex inside WSL, follow the Linux instructions inside that environment.
+
 ### Turn on the independent reviewer
 
 **Model review is opt-in.** It uses the active model when available and sends selected visible conversation text, including tool inputs and results, to a separate Codex request. It uses your account and can add several seconds at the end of a turn. Enable it only for conversations you can send to the selected destination.
 
-For a standard direct OpenAI setup, run this once in the package directory.
+For a standard direct OpenAI setup on macOS or Linux, run this once in the package directory.
 
 ```sh
 ./plugin/did-you-though setup openai
@@ -83,7 +110,11 @@ Use these exact messages in the chat. Ordinary replies, including bare numbers, 
 | `did-you-though known` | Mark the topic as understood. |
 | `did-you-though dismiss` | Close the note without a survey. Repeated dismissals slow down ordinary interruptions. |
 | `did-you-though off` or `did-you-though on` | Mute or resume checks for this conversation. |
-| `did-you-though status` | Show mode, counts and the latest review outcome. |
+| `did-you-though status` | Show this chat’s mode, counts, reviewer tokens, estimated API cost and latest outcome. |
+| `did-you-though usage` | Show reviewer token and cost totals for this local profile. |
+| `did-you-though memory` | Inspect local priorities and the automatic check counter. |
+| `did-you-though memory clear` | Clear learned priorities and feedback totals. |
+| `did-you-though memory off` or `did-you-though memory on` | Clear and stop learning, or resume with empty memory. |
 
 Closing the newest note never selects an older one for sharing. The main Codex model only receives a human note if you explicitly share it or send a draft containing it. The independent reviewer may see earlier notes in the same conversation. A quiet reminder goes to Codex as untrusted context to check. It cannot authorize an action. The plugin never undoes edits, blocks tools or rewrites the answer.
 
@@ -106,7 +137,7 @@ This text applies across the profile. Keep it free of private details. It must b
 
 The plugin uses a bounded selection from the local thread, including earlier requirements across working directories. It skips hidden reasoning, developer messages and raw unpublished hook payloads. Filtering common secrets is best effort. Turning review on again can include earlier messages from this chat, including text written while muted. Use a separate chat that stays local-only for material that must never enter a later review.
 
-Local state under `$CODEX_HOME/did-you-though/` includes counters, hashes, and up to 16 notes with evidence per thread. Expired notes are pruned on later activity after seven days. A mute survives expiry. Incomplete logs, changed tool formats, timeouts and incorrect model judgments can cause misses or false alerts. Silence is no guarantee of correctness.
+Local state under `$CODEX_HOME/did-you-though/` includes aggregate usage, the preference file, hashes and up to 16 notes with evidence per thread. By default the root is `~/.codex` or `%USERPROFILE%\.codex` on Windows. Expired notes are pruned on later activity after seven days. A mute survives expiry. Incomplete logs, changed tool formats, timeouts and incorrect model judgments can cause misses or false alerts. Silence is no guarantee of correctness.
 
 ## Remove or update
 

@@ -356,7 +356,7 @@ fn distinguish_failures_from_errors_in_collapsed_test_notes() {
             format!("Did You Though? · {title}")
         );
         assert!(message.lines().skip(1).all(|s| s.starts_with("- ")));
-        assert_eq!(state.stats.launches, 0);
+        assert_eq!(state.stats.usage.launches, 0);
     }
 }
 #[test]
