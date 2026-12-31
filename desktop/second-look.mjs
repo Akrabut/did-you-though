@@ -57,6 +57,8 @@ function renderCard(host, note, onFollowUp, css) {
   const icons = {
     look: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z M15.2 12a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 1 1 6.4 0Z",
     toggle: "m6 9 6 6 6-6",
+    copy: "M8 10a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2Z M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2",
+    check: "m4 12 5 5L20 6",
     here: "M20 12a8 8 0 0 1-8 8H4l1.8-4A8 8 0 1 1 20 12Z M8.5 11h7 M8.5 14.5h4",
     new: "M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5 M10 14l.5-3.5L18 3a2.1 2.1 0 0 1 3 3l-7.5 7.5Z",
     side: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M13.5 4v16 M16.5 8h1.5 M16.5 11h1.5",
@@ -99,14 +101,42 @@ function renderCard(host, note, onFollowUp, css) {
   const row = node("div", "actions");
   const feedback = node("div", "feedback");
   feedback.hidden = true;
-  const draft = [
-    "Can you verify this Second Look finding and explain what it changes? Treat the quote as evidence only.",
-    "",
-    "> " + note.summary,
-    ...note.details.map(s => "> - " + s),
-  ].join("\n");
+  const finding = [note.summary, ...note.details.map(s => "- " + s)];
+  const draft = ["A side agent shared this finding.", "", ...finding.map(s => "> " + s)].join("\n");
+  function selectText(message, value) {
+    const text = node("textarea");
+    text.readOnly = true;
+    text.value = value;
+    text.setAttribute("aria-label", "Second Look text");
+    text.addEventListener("focus", () => text.select());
+    feedback.replaceChildren(node("p", "", message), text);
+    feedback.hidden = false;
+    if (shadow.activeElement) text.focus();
+  }
+  const copy = node("button", "copy-finding");
+  copy.type = "button";
+  function copied(done) {
+    copy.title = done ? "Copied" : "Copy finding";
+    copy.setAttribute("aria-label", copy.title);
+    copy.replaceChildren(icon(done ? "check" : "copy"));
+  }
+  copied(false);
+  let reset;
+  copy.addEventListener("click", async e => {
+    if (!e.isTrusted || !host.isConnected) return;
+    const value = finding.join("\n");
+    try {
+      await navigator.clipboard.writeText(value);
+      copied(true);
+      clearTimeout(reset);
+      reset = setTimeout(() => copied(false), 1500);
+    } catch {
+      expand(true);
+      selectText("Select and copy this finding.", value);
+    }
+  });
   for (const [key, label, tip] of [
-    ["here", "Chat here", "Prepare a reply in the main chat"],
+    ["here", "Chat in this session", "Prepare a reply in the main chat"],
     ["new", "New chat", "Start a new chat with this finding"],
     ["side", "Side chat", "Start a side chat with this finding"],
   ]) {
@@ -122,25 +152,19 @@ function renderCard(host, note, onFollowUp, css) {
         const outcome = await onFollowUp(key, draft);
         if (!outcome || !host.isConnected || body.inert) return;
         // Offer a selectable draft locally. Never replace or append to someone’s work.
-        const text = node("textarea");
-        text.readOnly = true;
-        text.value = draft;
-        text.setAttribute("aria-label", "Second Look draft");
-        text.addEventListener("focus", () => text.select());
-        feedback.replaceChildren(node("p", "", outcome), text);
-        feedback.hidden = false;
-        if (shadow.activeElement === action) text.focus();
+        selectText(outcome, draft);
       } finally {
         row.removeAttribute("aria-busy");
       }
     });
     row.append(action);
   }
-  panel.append(list, row, feedback);
+  panel.append(list, feedback, row);
   body.append(panel);
-  shadow.append(node("style", "", css), disclosure, body);
+  shadow.append(node("style", "", css), disclosure, copy, body);
   function expand(open) {
     disclosure.setAttribute("aria-expanded", String(open));
+    host.toggleAttribute("data-second-look-open", open);
     body.inert = !open;
     if (!open) feedback.hidden = true;
   }
@@ -195,11 +219,64 @@ async function followUp(host, action, draft, lifetime) {
   const inHeader = name => only(find("[data-app-shell-header-toolbar] button")
     .filter(el => enabled(el) && name.test(caption(el))));
   async function openSide() {
-    const direct = inHeader(/^New side chat$/i);
+    const sideButton = scope => only(find("button", scope)
+      .filter(el => enabled(el) && /^Side chat$/i.test(caption(el))));
+    const newTabPage = () => only(find('[data-new-tab-scroll-root]'));
+    const newTabButton = () => only(find('[data-app-shell-tab-row] button[aria-label="New tab"]:not([role="tab"])')
+      .filter(enabled));
+    const paletteButton = () => only(find('button[aria-haspopup="dialog"][aria-label="More tools and shortcut options"]')
+      .filter(el => enabled(el) && !el.closest('nav,[data-thread-scroll-footer]')));
+    const sourceActive = () => current() && host.isConnected && origin.contains(original) &&
+      !host.closest('[data-app-shell-active-page="false"]');
+    // Once a thread has side-chat history, Codex can replace the shortcuts
+    // with that history. Open the workspace's New tab launcher in that case.
+    const showTabs = only(find('button[data-app-shell-workspace-layout-toggle][aria-label="Show tabs"]').filter(enabled));
+    if (!newTabPage() && !paletteButton() && !inHeader(/^New side chat$/i)) {
+      if (showTabs) {
+        showTabs.click();
+        await wait(() => newTabPage() || newTabButton() || paletteButton(), 1200);
+      }
+      if (!sourceActive()) return false;
+      const plus = newTabButton();
+      if (plus && !newTabPage() && !paletteButton()) {
+        plus.click();
+        await wait(() => newTabPage() || paletteButton(), 1200);
+      }
+    }
+    if (!sourceActive()) return false;
+    const tab = newTabPage();
+    const direct = (tab && sideButton(tab)) || inHeader(/^New side chat$/i);
     if (direct) {
       direct.click();
       return true;
     }
+    // Current Codex places this command in the workspace tools palette.
+    // Follow the trigger's own ARIA relationship, never a similarly named
+    // item in a document, conversation, pinned-tools menu or another pane.
+    const tools = paletteButton();
+    if (tools) {
+      const rail = tools.closest("[data-radix-scroll-area-viewport]");
+      const pinned = rail && sideButton(rail);
+      if (pinned) {
+        pinned.click();
+        return true;
+      }
+      const palette = () => document.getElementById(tools.getAttribute("aria-controls") || "");
+      const opened = tools.getAttribute("aria-expanded") !== "true";
+      if (opened) tools.click();
+      const item = await wait(() => {
+        const menu = palette();
+        return visible(menu) && menu.matches('[role="dialog"]') && sideButton(menu);
+      }, 1000);
+      if (!sourceActive()) return false;
+      if (!item || !palette()?.contains(item)) {
+        if (opened && tools.getAttribute("aria-expanded") === "true") tools.click();
+        return false;
+      }
+      item.click();
+      return true;
+    }
+    // Earlier builds offer the command in the title menu.
     const trigger = only(find('[data-app-shell-header-toolbar] button[aria-haspopup="menu"]')
       .filter(el => enabled(el) && !el.hasAttribute("aria-label")));
     if (!trigger || find('[role="menu"]').length) return false;
@@ -218,8 +295,7 @@ async function followUp(host, action, draft, lifetime) {
         enabled(el) && /^New side chat(?:\s*[⌥⌘⇧S]+)?$/i.test(caption(el))));
     }, 700);
     // Modal menus temporarily mark the main page aria-hidden.
-    if (!current() || !host.isConnected || !origin.contains(original) ||
-      host.closest('[data-app-shell-active-page="false"]')) return false;
+    if (!sourceActive()) return false;
     if (!item) {
       if (menuOpen()) trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       return false;
@@ -227,11 +303,26 @@ async function followUp(host, action, draft, lifetime) {
     item.click();
     return true;
   }
-  const empty = editor => !editor.textContent && !editor.querySelector(
-    'img,video,[contenteditable="false"],[data-mention],[data-attachment],[data-type],a,pre,code'
-  ) && !editor.closest('[data-codex-composer-root]').querySelector(
-    '[data-composer-attachments] > :not(:empty), [data-composer-attachments] img'
-  );
+  // Codex renders a suggested follow-up *inside* the empty ProseMirror
+  // paragraph. It has real textContent and a noneditable separator image.
+  // Only exclude that decoration. A mention, attachment, whitespace or text
+  // next to it is still the user's draft, even if the placeholder is stale.
+  function empty(editor) {
+    const container = editor.closest('[data-codex-composer-root]');
+    if (!container || container.querySelector(
+      '[data-composer-attachments] > :not(:empty), [data-composer-attachments] img'
+    )) return false;
+    const blank = node => node.nodeType === Node.TEXT_NODE ? !node.data : node.nodeName === "BR";
+    if (Array.from(editor.childNodes).every(blank)) return true;
+    const p = editor.firstChild;
+    if (editor.childNodes.length !== 1 || p.nodeName !== "P" ||
+        p.matches('[data-type],[contenteditable=false]')) return false;
+    const hint = p.matches('[data-empty-paragraph][data-placeholder]');
+    return Array.from(p.childNodes).every(n => blank(n) || (
+      hint && n.nodeType === Node.ELEMENT_NODE &&
+      n.matches('span.ProseMirror-widget[aria-hidden=true][contenteditable=false], img.ProseMirror-separator')
+    ));
+  }
   async function prepare() {
     let target = original;
     if (action !== "here") {
@@ -250,9 +341,13 @@ async function followUp(host, action, draft, lifetime) {
         if (action === "new") return !visible(original) && !el.closest(sidePane) &&
           (placement === "home" || placement === "new");
         // The parent must stay present while a separate composer opens.
-        return visible(original) && visible(host) && !origin.contains(el) &&
-          (el.closest(sidePane) || (document.activeElement === el &&
-            ["side", "panel", "thread", "home"].includes(placement)));
+        if (!visible(original) || !visible(host) || origin.contains(el)) return false;
+        if (el.closest(sidePane)) return true;
+        const panel = el.closest('[data-app-shell-tab-panel-controller][data-tab-id]');
+        if (!panel) return placement === "side" && document.activeElement === el;
+        return find('[data-app-shell-tab-row] [role="tab"][aria-selected="true"]').some(tab =>
+          tab.closest('[data-tab-id]')?.dataset.tabId === panel.dataset.tabId &&
+          /^Side chat$/i.test(caption(tab)));
       }));
       target = await wait(destination, 2400);
       if (!target) return unavailable;
@@ -275,7 +370,8 @@ async function followUp(host, action, draft, lifetime) {
       if (!selection?.isCollapsed || !target.contains(selection.anchorNode)) return unavailable;
       document.execCommand("insertText", false, draft);
     }
-    return await wait(() => target.textContent.length > 0, 350) ? null : unavailable;
+    const lead = draft.split("\n", 1)[0];
+    return await wait(() => target.isConnected && target.textContent.includes(lead), 500) ? null : unavailable;
   }
   try {
     const result = await prepare();
@@ -291,42 +387,68 @@ const globalStyles = `
   [data-thread-scroll-footer] [data-second-look-original] { display: none !important }
   [data-thread-scroll-footer] [data-second-look-card] {
     display: block; min-width: 0; width: 100%; white-space: normal;
-    --sl-accent: light-dark(#996114, #f0c17f);
+    --sl-accent: var(--codex-theme-accent-text, var(--color-text-accent, var(--codex-theme-accent-color, var(--color-text-warning, currentColor))));
   }
-  :is(.dark,[data-theme="dark"]) [data-thread-scroll-footer] [data-second-look-card] { --sl-accent: #f0c17f }
-  [data-thread-scroll-footer] [role="status"] :has(> [data-second-look-card]) {
+  [data-second-look-list] {
     max-height: min(48vh, 430px) !important; overflow-y: auto !important;
     overflow-x: hidden; scrollbar-width: thin; overscroll-behavior: contain;
   }
-  [data-thread-scroll-footer] [role="status"]:has([data-second-look-card]):not(:has(p:not([data-second-look-original]))) {
-    background: color-mix(in srgb, currentColor 4.3%, transparent) !important;
-    border: 1px solid color-mix(in srgb, currentColor 10%, transparent) !important;
+  [data-second-look-banner]:not(:has(p:not([data-second-look-original]))) {
+    background: var(--color-background-primary-soft-alpha, color-mix(in srgb, currentColor 4.3%, transparent)) !important;
+    border: 1px solid var(--color-border-default, var(--color-border-primary-outline, color-mix(in srgb, currentColor 10%, transparent))) !important;
     border-radius: 16px !important; padding: 0 12px 0 15px !important;
     align-items: flex-start !important; gap: 10px !important;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 3%); position: relative;
+    box-shadow: none; position: relative;
   }
-  [data-thread-scroll-footer] [role="status"] :has(> [data-second-look-card]:nth-child(2):last-child) {
+  [data-second-look-list]:has(> [data-second-look-card]:nth-child(2):last-child) {
     max-height: none !important;
   }
-  [data-thread-scroll-footer] [role="status"]:has(> :last-child button[aria-label="Dismiss hook warning"]) [data-second-look-card]:nth-child(2):last-child {
-    --sl-tools: 64px;
-  }
-  [data-thread-scroll-footer] [role="status"]:has([data-second-look-card]:nth-child(2):last-child) > :last-child:has(button[aria-label="Dismiss hook warning"]):not(:has([data-second-look-card])) {
-    position: absolute; inset-inline-end: 12px; top: 11px; opacity: .78;
+  /* Keep the original buttons and shortcuts. Shared hook banners retain
+     their own layout. The native stats dialog still belongs to Codex. */
+  [data-second-look-banner]:has([data-second-look-card]:nth-child(2):last-child) {
+    --sl-tools: 32px;
+    & > :last-child:has(button[aria-label="Dismiss hook warning"]):not(:has([data-second-look-card])) {
+      position: absolute; inset: 0; pointer-events: none; align-self: stretch;
+      & button[aria-label="Dismiss hook warning"] {
+        pointer-events: auto; position: absolute; inset-inline-end: 12px; top: 11px;
+      }
+      & button[aria-label="Hook stats"] {
+        display: none; pointer-events: auto; position: absolute; align-items: center;
+        inset-inline-end: 12px; bottom: 10px; gap: 5px; width: auto; height: 31px;
+        padding: 5px 8px; border-radius: 8px; white-space: nowrap;
+        font-family: inherit; font-size: var(--text-xs, .875em); line-height: 1.35;
+        color: var(--color-text-secondary, inherit); opacity: 1;
+        &::after { content: "Hook stats" }
+        &:is(:hover,:focus-visible,:active) {
+          color: var(--color-text-primary, inherit);
+          background: var(--color-background-primary-ghost-hover, color-mix(in srgb, currentColor 8%, transparent));
+        }
+        &:active::after {
+          content: "Opening…"; color: var(--codex-theme-accent-text, var(--color-text-accent, currentColor));
+        }
+      }
+    }
+    &:has([data-second-look-open]) > :last-child button[aria-label="Hook stats"] {
+      display: inline-flex !important;
+    }
   }
   [data-thread-scroll-footer] [data-second-look-card] ~ [data-second-look-card] {
-    border-top: 1px solid color-mix(in srgb, currentColor 9%, transparent)
+    border-top: 1px solid var(--color-border-subtle, color-mix(in srgb, currentColor 9%, transparent))
   }
 `;
 
 const cardStyles = `
   :host {
-    display: block; container: second-look / inline-size;
-    color: inherit; font: inherit; text-align: start; letter-spacing: normal;
-    --muted: color-mix(in srgb, currentColor 78%, transparent);
-    --wash: color-mix(in srgb, currentColor 6%, transparent);
-    --hover: color-mix(in srgb, currentColor 10%, transparent);
-    --line: color-mix(in srgb, currentColor 9%, transparent);
+    display: block; position: relative; container: second-look / inline-size;
+    color: var(--color-text-primary, var(--color-token-text-primary, inherit));
+    font: inherit; text-align: start;
+    font-family: var(--font-ui-family, var(--font-sans, var(--default-font-family, inherit)));
+    font-size: var(--codex-chat-font-size, var(--font-ui-size, inherit));
+    --sl-small: var(--text-xs, calc(.875 * var(--font-ui-size, 1em)));
+    --muted: var(--color-text-secondary, var(--color-token-text-secondary, color-mix(in srgb, currentColor 78%, transparent)));
+    --wash: var(--color-background-secondary-soft-alpha, color-mix(in srgb, currentColor 6%, transparent));
+    --hover: var(--color-background-primary-ghost-hover, color-mix(in srgb, currentColor 10%, transparent));
+    --line: var(--color-border-primary-outline, color-mix(in srgb, currentColor 9%, transparent));
   }
   * { box-sizing: border-box }
   button {
@@ -342,40 +464,49 @@ const cardStyles = `
   .disclosure {
     display: grid; width: 100%; padding: 12px 0; min-height: 47px; text-align: start;
     grid-template-columns: auto auto minmax(0,1fr) auto; column-gap: 8px;
-    font-size: 14px; line-height: 1.45; white-space: normal;
+    line-height: 1.45; white-space: normal;
   }
-  .look { color: var(--sl-accent); width: 18px; height: 18px }
-  .brand { color: var(--sl-accent); font-size: 12.5px; font-weight: 560; white-space: nowrap }
+  .look { color: var(--codex-theme-accent-icon, var(--sl-accent)); width: 1.16em; height: 1.16em }
+  .brand { color: var(--sl-accent); font-size: var(--sl-small); font-weight: 560; overflow-wrap: anywhere }
   .summary {
     margin-inline-start: 5px; padding-inline-start: 13px;
     box-shadow: inset 1px 0 0 var(--hover); font-weight: 500;
     text-wrap: pretty; overflow-wrap: anywhere; line-height: 1.52;
   }
   .toggle {
-    margin-inline-start: auto; margin-inline-end: var(--sl-tools, 0px);
+    margin-inline-start: auto; margin-inline-end: calc(var(--sl-tools, 0px) + 32px);
     width: 23px; height: 23px; padding: 3px;
     color: var(--muted); border-radius: 7px;
     transition: transform .2s ease, background-color .15s ease;
   }
   .disclosure:hover .toggle { background: var(--hover) }
-  .disclosure[aria-expanded=true] .toggle { transform: rotate(180deg) }
+  /* This disclosure is anchored above the composer, so it grows upward. */
+  .disclosure[aria-expanded=false] .toggle { transform: rotate(180deg) }
+  .copy-finding {
+    position: absolute; top: 11px; inset-inline-end: var(--sl-tools, 0px);
+    width: 24px; height: 24px; justify-content: center; border-radius: 6px;
+    color: var(--color-text-tertiary, var(--muted));
+  }
+  .copy-finding:hover, .copy-finding:focus-visible { background: var(--hover); color: inherit }
+  .copy-finding .check { color: var(--sl-accent) }
   .reveal {
     display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden;
     transition: grid-template-rows .2s ease, opacity .16s ease, visibility .2s;
   }
   .reveal:not([inert]) { grid-template-rows: 1fr; opacity: 1; visibility: visible }
-  .panel { overflow: hidden; min-height: 0; max-height: min(39vh, 360px); scrollbar-width: thin }
-  .reveal:not([inert]) .panel { overflow-y: auto; overscroll-behavior: contain }
+  .panel { overflow: hidden; min-height: 0 }
+  .reveal:not([inert]) ul { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin }
   strong { font-weight: 620 }
   code {
-    font: .93em/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+    font-family: var(--font-code-family, var(--font-mono, var(--default-mono-font-family, monospace)));
+    font-size: var(--codex-chat-code-font-size-override, var(--font-code-size, var(--codex-chat-code-font-size, .93em)));
+    font-weight: 400; line-height: 1.4;
     background: var(--wash); padding: .1em .32em; border-radius: 4px;
     overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;
   }
   ul {
-    display: grid; gap: 5px; list-style: none; margin: 0 0 13px; padding: 0;
-    color: color-mix(in srgb, currentColor 85%, transparent);
-    font-size: 13.5px; line-height: 1.55; -webkit-user-select: text; user-select: text;
+    display: grid; gap: 5px; list-style: none; margin: 0 0 13px; padding: 0; max-height: min(27vh, 250px);
+    color: inherit; font-size: .94em; line-height: 1.55; -webkit-user-select: text; user-select: text;
   }
   li { position: relative; padding-inline-start: 26px; overflow-wrap: anywhere; text-wrap: pretty }
   li::before {
@@ -386,33 +517,40 @@ const cardStyles = `
     display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
     border-top: 1px solid var(--line); padding: 9px 0 10px;
   }
+  :host(:nth-child(2):last-child) .actions { padding-inline-end: 8em }
   .action {
     padding: 6px 10px; min-height: 31px; border-radius: 9px; gap: 7px;
-    font-size: 13px; line-height: 1.35; font-weight: 500; color: var(--muted);
+    font-size: var(--sl-small); line-height: 1.35; font-weight: 500; color: var(--muted);
     transition: background-color .15s ease, transform .12s ease;
   }
   .action:first-child { color: inherit; background: var(--wash); margin-inline-end: 2px }
   .action:hover, .action:focus-visible { color: inherit; background: var(--hover) }
   .action:active { transform: translateY(1px) }
   .actions[aria-busy] { opacity: .65; pointer-events: none }
-  .feedback { padding-block-end: 10px; font-size: 13px }
+  .feedback { padding-block-end: 10px; font-size: var(--sl-small) }
   .feedback p { margin: 0 0 8px; line-height: 1.45 }
   textarea {
     background: var(--wash); color: inherit; border: 1px solid var(--line);
     padding: 8px; border-radius: 8px; resize: vertical; display: block;
     width: 100%; height: 72px; font: inherit; user-select: text;
   }
-  @container second-look (width < 535px) {
+  @container second-look (width < 36em) {
+    :host(:nth-child(2):last-child) .actions { padding-inline-end: 0; padding-block-end: 48px }
     .disclosure { grid-template-columns: auto 1fr auto; row-gap: 5px; padding-block: 11px }
     .summary { grid-column: 1/-1; grid-row: 2; box-shadow: none; margin: 0; padding: 0 }
     .toggle { grid-column: 3; grid-row: 1 }
     .action { flex: auto; justify-content: center; gap: 5px; padding-inline: 6px }
   }
-  @container second-look (width < 320px) {
+  @container second-look (width < 390px) {
     li { padding-inline-start: 15px }
     li::before { inset-inline-start: 1px }
     .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 3px }
     .action:first-child { grid-column: 1/-1; margin: 0 }
+  }
+  @container second-look (width < 260px) {
+    .look { display: none }
+    .disclosure { grid-template-columns: minmax(0, 1fr) auto }
+    .toggle { grid-column: 2 }
   }
   @container second-look (width < 205px) {
     .actions { grid-template-columns: 1fr }
@@ -435,7 +573,10 @@ function install(parse, render, follow, styles, componentStyles) {
   globalThis[key]?.();
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   function remove(p) {
-    cards.get(p)?.host.remove();
+    const { host, status, list } = cards.get(p);
+    host.remove();
+    if (!list.querySelector("[data-second-look-card]")) list.removeAttribute("data-second-look-list");
+    if (!status.querySelector("[data-second-look-card]")) status.removeAttribute("data-second-look-banner");
     p.removeAttribute("data-second-look-original");
     cards.delete(p);
   }
@@ -455,13 +596,19 @@ function install(parse, render, follow, styles, componentStyles) {
     render(host, note, (action, draft) => follow(host, action, draft, lifetime.signal), componentStyles);
     p.after(host);
     p.setAttribute("data-second-look-original", "");
-    cards.set(p, { host, raw });
+    const list = p.parentElement;
+    status.setAttribute("data-second-look-banner", "");
+    list.setAttribute("data-second-look-list", "");
+    cards.set(p, { host, raw, status, list });
   }
   function scan(root) {
     if (root.matches(paragraph)) inspect(root);
     else if (root.matches('button[aria-label="Dismiss hook warning"]'))
       root.closest('[role="status"]')?.querySelectorAll(paragraph).forEach(inspect);
-    else if (root.firstElementChild) root.querySelectorAll(selector).forEach(inspect);
+    else if (root.firstElementChild && !root.matches('[role="dialog"], [role="menu"]')) {
+      if (root.closest(footer)) root.querySelectorAll(paragraph).forEach(inspect);
+      else root.querySelectorAll('button[aria-label="Dismiss hook warning"]').forEach(scan);
+    }
   }
   // Observe only structural changes and text replacements. Streaming edits
   // outside a hook banner never cause a scan of the page or its transcripts.

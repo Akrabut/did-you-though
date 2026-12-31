@@ -153,7 +153,7 @@ test("Rust hook to disclosure, keyboard, back to native dismissal", async t => {
   await page.mouse.move(0, 0);
   assert.equal(await card.locator("li").count(), 2);
   assert.equal(await card.locator("li code").textContent(), "FAILED (failures=1)");
-  assert.deepEqual(await card.locator(".action").allTextContents(), ["Chat here", "New chat", "Side chat"]);
+  assert.deepEqual(await card.locator(".action").allTextContents(), ["Chat in this session", "New chat", "Side chat"]);
   await shot("expanded");
   await toggle.press("Escape");
   assert.equal(await card.locator(".actions").isVisible(), false);
@@ -177,7 +177,7 @@ for (const [width, dark] of [[375, true], [640, false], [320, false]]) {
   });
 }
 
-for (const [label, key] of [["Chat here", "here"], ["New chat", "new"], ["Side chat", "side"]]) {
+for (const [label, key] of [["Chat in this session", "here"], ["New chat", "new"], ["Side chat", "side"]]) {
   test(label + " prepares the right draft without sending", async t => {
     const { page, card, toggle } = await fixture(t);
     await toggle.click();
@@ -288,7 +288,7 @@ test("multi-note disambiguation, remount and removal", async t => {
   const cards = page.locator("[data-second-look-card]");
   assert.equal(await cards.count(), 2);
   await cards.last().locator(".disclosure").click();
-  await cards.last().getByRole("button", { name: "Chat here" }).click();
+  await cards.last().getByRole("button", { name: "Chat in this session" }).click();
   const editor = page.locator("[data-codex-composer]");
   assert.match(await editor.textContent(), /Revision/);
   assert.doesNotMatch(await editor.textContent(), /unittest/);
@@ -303,7 +303,7 @@ test("untrusted formatting never creates an active element or command", async t 
   const { card, toggle } = await fixture(t, { message });
   await toggle.click();
   assert.equal(await card.locator("a, img, iframe, script, form").count(), 0);
-  assert.equal(await card.locator("button").count(), 4);
+  assert.equal(await card.locator("button").count(), 5);
   assert.equal(await card.locator("code").textContent(), "<button>");
   assert.match(await card.locator("li").first().textContent(), /onerror/);
   for (const m of ["A note", "Second Look · status", release + "\nOther text",
@@ -317,3 +317,238 @@ test("does nothing in an unrelated window", async t => {
   assert.equal(result.ok, false);
   assert.equal(await card.count(), 0);
 });
+
+test("Codex's suggested response is a decoration, while edits and attachments are drafts", async t => {
+  const { page, card, toggle } = await fixture(t);
+  const input = page.locator("[data-codex-composer]");
+  await input.evaluate(el => {
+    const p = el.querySelector("p");
+    p.dataset.emptyParagraph = "true";
+    p.dataset.placeholder = "";
+    const hint = document.createElement("span");
+    hint.className = "select-none ProseMirror-widget";
+    hint.contentEditable = "false";
+    hint.setAttribute("aria-hidden", "true");
+    hint.textContent = "An automatic suggestion in Codex";
+    const sep = document.createElement("img");
+    sep.className = "ProseMirror-separator";
+    p.prepend(hint, sep);
+    el.addEventListener("paste", event => {
+      event.preventDefault();
+      el.textContent = event.clipboardData.getData("text/plain");
+    });
+  });
+  await toggle.click();
+  const main = card.getByRole("button", { name: "Chat in this session" });
+  for (const kind of ["whitespace", "mention", "attachment", "typed"]) {
+    await input.evaluate((el, kind) => {
+      const node = document.createElement("span");
+      node.id = "existing-content";
+      if (kind === "mention") node.contentEditable = "false";
+      if (kind === "whitespace") node.textContent = " ";
+      if (kind === "typed") node.textContent = "draft";
+      if (kind === "attachment") {
+        node.dataset.composerAttachments = "";
+        node.append(document.createElement("img"));
+        el.parentElement.append(node);
+      } else el.firstChild.prepend(node);
+    }, kind);
+    await main.click();
+    assert.ok(await card.locator("textarea").isVisible());
+    assert.equal(await page.locator("#existing-content").count(), 1);
+    await page.locator("#existing-content").evaluate(el => el.remove());
+  }
+  await main.click();
+  assert.match(await input.textContent(), /FAILED \(failures=1\)/);
+  assert.equal(await card.locator("textarea").isVisible(), false);
+  assert.equal(await page.evaluate(() => window.count.sent), 0);
+});
+
+test("custom themes and text settings change in place, including code and controls", async t => {
+  const { page, card, toggle } = await fixture(t);
+  await toggle.click();
+  for (const dark of [true, false]) {
+    const palette = dark ?
+      ["#c967ac", "#d199f0", "#151520", "#f5f6fd", "#e3dfef", "#9c91a2", "Georgia", "Menlo", "20px", "17px", "16px"] :
+      ["#1764b9", "#004e8b", "#fbfbfc", "#222127", "#34353a", "#a6a2b0", "Verdana", "Monaco", "14px", "12px", "13px"];
+    const actual = await card.evaluate((host, tokens) => {
+      const shell = host.closest("[data-thread-scroll-footer]");
+      const properties = ["--codex-theme-accent-text","--codex-theme-accent-icon","--color-background-primary-soft-alpha","--color-text-primary","--color-text-secondary","--color-border-primary-outline","--font-ui-family","--font-code-family","--codex-chat-font-size","--codex-chat-code-font-size-override","--text-xs"];
+      for (const [i, property] of properties.entries()) shell.style.setProperty(property, tokens[i]);
+      const style = selector => getComputedStyle(host.shadowRoot.querySelector(selector));
+      const banner = getComputedStyle(host.closest("[role=status]"));
+      return [style(".brand").color, style(".look").color, banner.backgroundColor,
+        style(".summary").color, style(".action:last-child").color, banner.borderLeftColor,
+        style(".summary").fontFamily, style("code").fontFamily, style(".summary").fontSize,
+        style("code").fontSize, style(".action").fontSize];
+    }, palette);
+    const colors = palette.slice(0,6).map(hex => "rgb(" + hex.slice(1).match(/../g).map(x => parseInt(x, 16)).join(", ") + ")");
+    assert.deepEqual(actual, [...colors, ...palette.slice(6)]);
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(await page.locator("[data-second-look-card]").count(), 1);
+  }
+});
+
+test("copy includes all Markdown, even when closed, with only in-place feedback", async t => {
+  const { page, card, toggle } = await fixture(t, { message: release });
+  await page.evaluate(() => {
+    window.copies = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async text => window.copies.push(text),
+    } });
+  });
+  const copy = card.getByRole("button", { name: "Copy finding" });
+  await copy.evaluate(b => b.click());
+  assert.deepEqual(await page.evaluate(() => window.copies), []);
+  await copy.click();
+  assert.deepEqual(await page.evaluate(() => window.copies), [release.slice("Second Look · ".length)]);
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(await card.getByRole("button", { name: "Copied" }).count(), 1);
+  assert.equal(await page.locator("[data-codex-composer]").textContent(), "");
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw Error("disabled"); };
+  });
+  await card.locator(".copy-finding").click();
+  assert.equal(await card.locator("textarea").inputValue(), release.slice("Second Look · ".length));
+  assert.deepEqual(await page.evaluate(() => window.count), { new: 0, side: 0, sent: 0 });
+});
+
+for (const width of [760, 385, 320]) {
+  test(`chevron direction, copy placement and original stats button at ${width}px`, async t => {
+    const { page, card, toggle } = await fixture(t, { width });
+    const stats = page.locator('button[aria-label="Hook stats"]');
+    const dismiss = page.locator('button[aria-label="Dismiss hook warning"]');
+    const arrow = card.locator(".toggle");
+    const copy = card.locator(".copy-finding");
+    const angle = () => arrow.evaluate(el => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+    const separate = (a, b) => a.x + a.width <= b.x || a.y + a.height <= b.y ||
+      b.x + b.width <= a.x || b.y + b.height <= a.y;
+    assert.equal(await stats.isVisible(), false);
+    assert.equal(await angle(), -1);
+    assert.ok(separate(await copy.boundingBox(), await dismiss.boundingBox()));
+    assert.ok(separate(await arrow.boundingBox(), await copy.boundingBox()));
+    await stats.evaluate(b => { b.addEventListener("click", () => { window.statsClicked = true; }); });
+    await toggle.click();
+    assert.equal(await angle(), 1);
+    const rect = await stats.boundingBox();
+    assert.ok(rect && rect.y > (await copy.boundingBox()).y);
+    for (const a of await card.locator(".action").all()) assert.ok(separate(rect, await a.boundingBox()));
+    await stats.click();
+    assert.equal(await page.evaluate(() => window.statsClicked), true);
+    await toggle.click();
+    assert.equal(await stats.isVisible(), false);
+    await page.evaluate(() => globalThis[Symbol.for("second-look.desktop")]());
+    assert.ok(await stats.isVisible());
+  });
+}
+
+test("native workspace tools palette targets the selected Side chat tab, ignoring pin and unrelated tabs", async t => {
+  const { page, card, toggle } = await fixture(t);
+  await page.evaluate(() => {
+    document.querySelector("#menu").remove();
+    const trigger = document.createElement("button");
+    trigger.setAttribute("aria-label", "More tools and shortcut options");
+    trigger.setAttribute("aria-haspopup", "dialog");
+    trigger.textContent = "Tools";
+    document.querySelector("#root").append(trigger);
+    trigger.onclick = () => {
+      trigger.setAttribute("aria-expanded", "true");
+      trigger.setAttribute("aria-controls", "tools");
+      const tools = document.createElement("div");
+      tools.id = "tools";
+      tools.setAttribute("role", "dialog");
+      const pin = document.createElement("button");
+      pin.setAttribute("aria-label", "Pin Side chat");
+      pin.textContent = "Pin";
+      pin.onclick = () => { window.pinned = true; };
+      const side = document.createElement("button");
+      side.setAttribute("aria-label", "Side chat");
+      side.textContent = "Side chat ⌥⌘S";
+      tools.append(pin, side);
+      document.body.append(tools);
+      side.onclick = () => {
+        tools.remove();
+        window.count.side++;
+        const tabs = document.createElement("div");
+        tabs.dataset.appShellTabRow = "";
+        document.body.append(tabs);
+        for (const [id, name] of [["other","Files"],["matching","Side chat"]]) {
+          const tab = document.createElement("button");
+          tab.setAttribute("role", "tab");
+          tab.setAttribute("aria-selected", String(id === "matching"));
+          tab.dataset.tabId = id;
+          tab.textContent = name;
+          tabs.append(tab);
+          const panel = document.createElement("section");
+          panel.dataset.appShellTabPanelController = "";
+          panel.dataset.tabId = id;
+          const child = document.querySelector("[data-codex-composer-root]").cloneNode(true);
+          panel.append(child);
+          document.body.append(panel);
+          if (id === "other") child.querySelector("[role=textbox]").focus();
+        }
+      };
+    };
+  });
+  await toggle.click();
+  await card.getByRole("button", { name: "Side chat" }).click();
+  await page.waitForFunction(() => document.querySelector('section[data-tab-id="matching"] [role=textbox]')
+    ?.textContent.includes("FAILED (failures=1)"));
+  const text = await page.locator('section[data-tab-id="matching"] [role=textbox]').innerText();
+  assert.ok(text.startsWith("A side agent shared this finding."));
+  assert.doesNotMatch(text, /Can you verify|Treat the quote/);
+  assert.equal(await page.locator('section[data-tab-id="other"] [role=textbox]').textContent(), "");
+  assert.equal(await page.locator('main [role=textbox]').textContent(), "");
+  assert.equal(await page.evaluate(() => window.pinned), undefined);
+  assert.deepEqual(await page.evaluate(() => window.count), { new: 0, side: 1, sent: 0 });
+});
+
+for (const workspace of ["hidden", "showing a file"]) {
+  test(`side-chat history when tabs are ${workspace} uses the native new-tab page`, async t => {
+    const { page, card, toggle } = await fixture(t);
+    await page.evaluate(mode => {
+      const nav = document.querySelector("[data-app-shell-header-toolbar]");
+      const row = document.createElement("div");
+      row.dataset.appShellTabRow = "";
+      nav.append(row);
+      const open = document.createElement("button");
+      if (mode === "hidden") {
+        open.dataset.appShellWorkspaceLayoutToggle = "";
+        open.setAttribute("aria-label", "Show tabs");
+      } else open.setAttribute("aria-label", "New tab");
+      row.append(open);
+      open.onclick = () => {
+        open.remove();
+        const launcher = document.createElement("div");
+        launcher.dataset.newTabScrollRoot = "";
+        const choice = document.createElement("button");
+        choice.textContent = " Side chat";
+        choice.onclick = () => {
+          launcher.remove();
+          const tab = document.createElement("button");
+          tab.dataset.tabId = "selected";
+          tab.setAttribute("role","tab");
+          tab.setAttribute("aria-selected","true");
+          tab.textContent = "Side chat";
+          row.append(tab);
+          const panel = document.createElement("div");
+          panel.dataset.tabId = "selected";
+          panel.dataset.appShellTabPanelController = "";
+          const target = document.querySelector("[data-codex-composer-root]").cloneNode(true);
+          panel.append(target);
+          document.body.append(panel);
+          target.querySelector("[role=textbox]").focus();
+          window.count.side++;
+        };
+        launcher.append(choice);
+        setTimeout(() => document.body.append(launcher), 80);
+      };
+    }, workspace);
+    await toggle.click();
+    await card.getByRole("button", { name: "Side chat" }).click();
+    await page.waitForFunction(() => document.querySelector("[data-app-shell-tab-panel-controller] [role=textbox]")
+      ?.textContent.includes("A side agent shared this finding."));
+    assert.equal(await page.locator('main [role=textbox]').textContent(), "");
+    assert.deepEqual(await page.evaluate(() => window.count), { new: 0, side: 1, sent: 0 });
+  });
+}

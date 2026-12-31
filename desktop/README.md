@@ -4,17 +4,19 @@ This optional local add-on uses an existing installation of [Codex Full Width](h
 
 ## Using a note
 
-Click the summary or press Enter or Space on it. The expanded list shows the evidence comparison and what to check next. Escape collapses it.
+Click the summary or press Enter or Space on it. The card opens upward from the composer. The chevron points up to expand and down to collapse. Escape also collapses it. **Copy finding** in the upper right copies the summary and all details as Markdown, including when closed. The checkmark stays inside the card.
+
+The card follows the app’s active text, code, accent, surface and border settings, including custom fonts and sizes. The expanded footer keeps Codex’s original **Hook stats** control at the lower right. Pressing it gives immediate feedback while the native dialog opens. A banner shared with other hook warnings keeps Codex’s own button layout.
 
 | Action | Destination |
 | --- | --- |
-| Chat here | The composer under this finding |
+| Chat in this session | The composer under this finding |
 | New chat | A fresh chat via the sidebar’s New chat button |
-| Side chat | A new side chat via the current thread’s title menu |
+| Side chat | A new side pane for this thread through its workspace tools or New tab page |
 
-A click prepares a draft with the selected summary and details. You can add a question or edit the text before sending. The draft contains no hidden transcript, original tool receipts or extra chat history. A new chat may need more context from you. Use `second-look why` for the original excerpts in this thread. The existing `second-look share` command explicitly asks the main model to recheck the newest open note.
+A click writes “A side agent shared this finding.” followed by the quoted summary and details into the destination editor. Add a question or edit the text before sending. The draft contains no hidden transcript, original tool receipts or extra chat history. A new chat may need more context from you. Use `second-look why` for the original excerpts in this thread. The existing `second-look share` command explicitly asks the main model to recheck the newest open note.
 
-The buttons use visible controls in the English desktop UI. They require a focused window and a single identifiable destination. Keep the sidebar visible for New chat. Codex may limit side chats. When a control is missing or a draft is present, the add-on leaves the editor alone. If the original card is still visible you can select the suggested question there. Clicking elsewhere, typing or switching windows cancels a pending handoff. Nothing is sent automatically.
+The buttons use visible controls in the English desktop UI. They require a focused window and a single identifiable destination. Keep the sidebar visible for New chat. Codex may limit side chats. An automatic Codex suggestion is still an empty editor. If you already have text or an attachment, the add-on preserves it and offers the finding separately when the original card is still visible. Clicking elsewhere, typing or switching windows cancels a pending handoff. Nothing is sent automatically.
 
 ## Install or remove
 
