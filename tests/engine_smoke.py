@@ -108,7 +108,13 @@ class Fake(http.server.BaseHTTPRequestHandler):
                         "subject": "backup_dir",
                         "urgent": False,
                         "route": "model" if reminder else "human",
-                        "summary": "The patch removes the stored backup directory. Backups will lose their configured destination.",
+                        "summary": "Backups will lose their configured destination.",
+                        "details": []
+                        if reminder
+                        else [
+                            "The patch removed `backup_dir`.",
+                            "Check where the **next backup** will be written.",
+                        ],
                         "evidence": citations,
                     }
                 }
@@ -461,6 +467,10 @@ trust_level = "trusted"
             assert Fake.forwarded == reminder
             if route == "human":
                 assert len(Fake.alerts) == 1 and "Backups will lose" in Fake.alerts[0]
+                assert Fake.alerts[0].splitlines()[1:] == [
+                    "- The patch removed `backup_dir`.",
+                    "- Check where the **next backup** will be written.",
+                ]
             elif local_only or route == "final":
                 # Synchronous warnings arrive on hook/completed, whereas the
                 # background reviewer emits a separate warning notification.
@@ -479,6 +489,7 @@ trust_level = "trusted"
                 assert len(local_notes) == 1 and marker in local_notes[0] and not Fake.alerts, (
                     local_notes
                 )
+                assert local_notes[0].count("\n- ") == 2
             else:
                 assert not Fake.alerts
             if route == "human":

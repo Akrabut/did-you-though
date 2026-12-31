@@ -29,6 +29,8 @@ pub struct Memo {
     pub topic: String,
     pub object: String,
     pub summary: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<String>,
     pub proof: Vec<String>,
     pub state: String,
     pub urgent: bool,

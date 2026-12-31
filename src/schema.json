@@ -2,11 +2,14 @@
   "type":"object","additionalProperties":false,"required":["finding"],
   "properties":{"finding":{"anyOf":[{"type":"null"},{"type":"string","enum":["confirm","confirm_urgent"]},{
     "type":"object","additionalProperties":false,
-    "required":["route","category","topic","subject","summary","urgent","evidence"],
+    "required":["route","category","topic","subject","summary","details","urgent","evidence"],
     "properties":{
       "route":{"type":"string","enum":["human","model"]},
       "category":{"type":"string","enum":["scope","release","verification","architecture","decision","side_effect","assumption","other"]},
-      "topic":{"type":"string"},"subject":{"type":"string"},"summary":{"type":"string"},"urgent":{"type":"boolean"},
+      "topic":{"type":"string"},"subject":{"type":"string"},
+      "summary":{"type":"string","description":"The key consequence in one short line. A human sees this before expanding."},
+      "details":{"type":"array","items":{"type":"string"},"description":"Human only. One to three short Markdown bullet bodies with the supporting observation and a practical next check. Empty for private reminders."},
+      "urgent":{"type":"boolean"},
       "evidence":{"type":"array","items":{"type":"object","additionalProperties":false,
         "properties":{"id":{"type":"string"},"quote":{"type":"string"}},"required":["id","quote"]}}
     }

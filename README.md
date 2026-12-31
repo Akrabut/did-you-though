@@ -2,7 +2,12 @@
 
 Second Look watches for the missing fact that could change your decision. It can give Codex a quiet chance to correct the work, or show you a short warning when a consequential problem remains.
 
-> **Second Look** · Export reached production, but the feature is still off for customers. The rollout is incomplete.
+> **Second Look** · Customers still can’t use the new export.
+>
+> - The release is healthy, but `export_v2` is off for customer accounts.
+> - Check access with a customer account before announcing the rollout.
+
+Each human warning has a one-line summary and up to three short supporting points. The [optional desktop card](desktop/README.md) starts collapsed. Expand it to read the details and prepare an editable draft in the current chat, a new chat, or a side chat. Standard Codex clients show the same information as text.
 
 If Codex is already verifying customer access, the reviewer should stay quiet. If it starts closing the ticket after an employee-only test, it can get a private reminder. If the final answer still claims customer verification passed, you can see the conflicting evidence.
 
@@ -60,7 +65,7 @@ Use these exact messages in the chat. Ordinary replies, including bare numbers, 
 | `second-look off` or `second-look on` | Mute or resume checks for this conversation. |
 | `second-look status` | Show mode, counts and the latest review outcome. |
 
-Closing the newest note never selects an older one for sharing. The main Codex model only receives a human note if you explicitly share it. The independent reviewer may see earlier notes in the same conversation. A quiet reminder goes to Codex as untrusted context to check. It cannot authorize an action. Second Look never undoes edits, blocks tools or rewrites the answer.
+Closing the newest note never selects an older one for sharing. The main Codex model only receives a human note if you explicitly share it or send a draft containing it. The independent reviewer may see earlier notes in the same conversation. A quiet reminder goes to Codex as untrusted context to check. It cannot authorize an action. Second Look never undoes edits, blocks tools or rewrites the answer.
 
 ### Make it useful to you
 
@@ -90,7 +95,7 @@ codex plugin remove second-look@second-look-local
 codex plugin marketplace remove second-look-local
 ```
 
-Uninstalling leaves your local settings and notes in place. To update, remove the installed copy, build or extract the new version, register it and review hook trust again. Version 0.3 requires an explicit review destination even if you used an earlier version.
+Uninstalling leaves your local settings and notes in place. If you installed the optional desktop card, [remove it separately](desktop/README.md). To update, remove the installed copy, build or extract the new version, register it and review hook trust again. Version 0.3 and later require an explicit review destination.
 
 ## Development
 

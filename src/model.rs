@@ -36,6 +36,7 @@ pub struct Finding {
     pub topic: String,
     pub subject: String,
     pub summary: String,
+    pub details: Vec<String>,
     pub urgent: bool,
     pub evidence: Vec<Quote>,
 }

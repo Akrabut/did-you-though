@@ -1,0 +1,102 @@
+// Optional adapter for a known, user-owned Codex Full Width launcher.
+// This script never starts an app, opens a port, or modifies the signed bundle.
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { rendererExpression } from "./second-look.mjs";
+
+const root = join(homedir(), "Library", "Application Support", "CodexFullWidth");
+const knownLauncher = "86f8a9ed8064eb1c0a55264085f267b4dee2ae4e3c74d59ae3df8f875ae5a2a8";
+const digest = text => createHash("sha256").update(text).digest("hex");
+const hook = "        if (result?.ok) return result;";
+
+// Share only the launcher's already verified connection, after its own probe
+// succeeds. A missing, modified or incompatible card cannot break the launcher.
+export function withCard(source, script) {
+  if (source.split(hook).length !== 2) throw Error("Unexpected Full Width launcher layout");
+  const addition = `        if (result?.ok) {
+          // Optional Second Look card. Only load the exact local build.
+          try {
+            const { readFile } = await import("node:fs/promises");
+            const { createHash } = await import("node:crypto");
+            const file = new URL("./second-look.renderer.js", import.meta.url);
+            const js = await readFile(file, "utf8");
+            if (createHash("sha256").update(js).digest("hex") !== "${digest(script)}") {
+              return { ...result, secondLook: false };
+            }
+            const card = await withTimeout(connection.evaluate(js), timeoutMs, "Second Look timed out");
+            return { ...result, secondLook: card?.ok === true };
+          } catch {
+            return { ...result, secondLook: false };
+          }
+        }`;
+  return source.replace(hook, addition);
+}
+
+async function checked(path, isDir = false) {
+  const stat = await lstat(path);
+  if ((isDir ? !stat.isDirectory() : !stat.isFile()) || stat.uid !== process.getuid() || (stat.mode & 0o022))
+    throw Error("Expected an owner-controlled, regular Full Width path");
+  if (!isDir) return readFile(path, "utf8");
+}
+
+async function optional(path) {
+  try { return await checked(path); }
+  catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function replace(path, expected, text) {
+  const temp = path + "." + randomUUID();
+  await writeFile(temp, text, { flag: "wx", mode: 0o600 });
+  try {
+    if ((await optional(path)) !== expected) throw Error("File changed during installation");
+    await rename(temp, path);
+  } finally {
+    await unlink(temp).catch(error => { if (error.code !== "ENOENT") throw error; });
+  }
+}
+
+export async function update(action, directory = root) {
+  if (!["install", "remove", "check"].includes(action))
+    throw Error("Use node desktop/full-width.mjs install, check or remove");
+  await checked(directory, true);
+  const launcher = join(directory, "cdp-launcher.mjs");
+  const backup = join(directory, "cdp-launcher.before-second-look.mjs");
+  const file = join(directory, "second-look.renderer.js");
+  const current = await checked(launcher);
+  const prior = await optional(backup);
+  const oldScript = await optional(file);
+  const source = prior ?? current;
+  if (digest(source) !== knownLauncher)
+    throw Error("This Full Width version has not been checked for compatibility");
+  if (prior === null && oldScript !== null)
+    throw Error("Found a renderer without a launcher backup");
+  if (current !== source && (oldScript === null || current !== withCard(source, oldScript)))
+    throw Error("Full Width was edited independently. Leaving it untouched.");
+  const script = rendererExpression() + "\n";
+  const target = withCard(source, script);
+  const active = current === target && script === oldScript;
+  if (action === "check") return active ? "current" : current === source ? "absent" : "older";
+  if (action === "remove") {
+    if (current !== source) await replace(launcher, current, source);
+    if (oldScript !== null) await unlink(file);
+    if (prior !== null) await unlink(backup);
+    return "removed";
+  }
+  if (active) return "current";
+  if (prior === null) await replace(backup, null, source);
+  if (current !== source) await replace(launcher, current, source);
+  if (oldScript !== script) await replace(file, oldScript, script);
+  await replace(launcher, source, target);
+  return "installed";
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const status = await update(process.argv[2]);
+  console.log("Second Look desktop companion", status);
+}

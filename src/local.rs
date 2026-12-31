@@ -220,7 +220,14 @@ fn record_pr(t: &mut Turn, e: &Event, out: &str) {
     }
 }
 
-pub fn record(t: &mut Turn, e: &Event) -> Option<String> {
+#[derive(Debug, PartialEq)]
+pub struct LocalNote {
+    pub category: &'static str,
+    pub summary: String,
+    pub details: [String; 2],
+}
+
+pub fn record(t: &mut Turn, e: &Event) -> Option<LocalNote> {
     t.steps += 1;
     let id = e.receipt();
     t.seen.push(id);
@@ -252,7 +259,14 @@ pub fn record(t: &mut Turn, e: &Event) -> Option<String> {
     }
     if successful_edit(e) && t.read_only && !t.read_only_warned {
         t.read_only_warned = true;
-        return Some("You asked for read-only work. A patch was applied. Check the diff before keeping the change.".into());
+        return Some(LocalNote {
+            category: "scope",
+            summary: "Codex edited files during a **read-only** task.".into(),
+            details: [
+                "You asked for inspection only. `apply_patch` reported a successful edit.".into(),
+                "Review the diff before deciding which changes to keep.".into(),
+            ],
+        });
     }
     if e.tool_name == "Bash" {
         let out = e.tool_response.as_str().unwrap_or("");
@@ -286,7 +300,16 @@ fn caveats(
     Some(affected)
 }
 
-pub fn contradiction(t: &Turn, answer: &str) -> Option<(&'static str, String)> {
+fn test_summary(runner: &str, result: &str) -> String {
+    let count = rx!(r"^(?:FAILED \(failures=)?([1-9][0-9]{0,8})(?: failed|\))$").captures(result);
+    match count {
+        Some(c) if &c[1] == "1" => format!("1 test failed in `{runner}`."),
+        Some(c) => format!("{} tests failed in `{runner}`.", &c[1]),
+        None => format!("The `{runner}` run failed."),
+    }
+}
+
+pub fn contradiction(t: &Turn, answer: &str) -> Option<LocalNote> {
     if t.unmerged_prs.is_empty() && t.test_failures.is_empty() {
         return None;
     }
@@ -326,12 +349,22 @@ pub fn contradiction(t: &Turn, answer: &str) -> Option<(&'static str, String)> {
                 .iter()
                 .find(|(n, _)| n.to_string() == claimed)
             {
-                return Some((
-                    "release",
-                    format!(
-                        "The answer reports a merge. The latest gh pr view showed #{number} as {status}. Recheck the PR before relying on it."
-                    ),
-                ));
+                let state = if status == "OPEN" {
+                    "still open"
+                } else {
+                    "closed without merging"
+                };
+                return Some(LocalNote {
+                    category: "release",
+                    summary: format!("PR #{number} was {state} at the last check."),
+                    details: [
+                        format!(
+                            "The answer reports a merge. `gh pr view` showed #{number} as {status}."
+                        ),
+                        "Check the current merge time and commit before relying on this change."
+                            .into(),
+                    ],
+                });
             }
         }
     }
@@ -360,12 +393,19 @@ pub fn contradiction(t: &Turn, answer: &str) -> Option<(&'static str, String)> {
                     .get(1)
                     .is_none_or(|n| n.as_str().eq_ignore_ascii_case(name))
             }) {
-                return Some((
-                    "verification",
-                    format!(
-                        "The answer says tests passed. The latest recognized {runner} run reported “{result}”. Check the rerun before relying on it."
-                    ),
-                ));
+                let statement = if claim[0].len() > 72 || !claim[0].ends_with(['.', '!']) {
+                    "The answer reports a pass.".into()
+                } else {
+                    format!("The answer says “{}”", &claim[0])
+                };
+                return Some(LocalNote {
+                    category: "verification",
+                    summary: test_summary(runner, result),
+                    details: [
+                        format!("{statement} The latest run reported `{result}`."),
+                        "Rerun the affected suite to confirm whether it passes.".into(),
+                    ],
+                });
             }
         }
     }
