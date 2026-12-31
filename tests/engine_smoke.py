@@ -325,6 +325,16 @@ class RPC:
         raise ValueError(method)
 
 
+def wait_for_callback(log, count):
+    # Codex can announce turn/completed before the notifier process writes its
+    # line. Keep the server alive until then, especially on busy build hosts.
+    deadline = time.monotonic() + 5
+    while not log.exists() or log.read_bytes().count(b"\n") < count:
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Timed out waiting for main turn callback {count} ({route})")
+        time.sleep(0.025)
+
+
 def main():
     sandbox = tempfile.TemporaryDirectory(prefix="did-you-though fixture ")
     root = Path(sandbox.name).resolve()
@@ -501,7 +511,7 @@ trust_level = "trusted"
                     break
             assert r.get("method") == "turn/completed" and r["params"]["turn"]["status"] == "completed"
             expected_replies = [initial_turn["turn"]["id"]]
-            time.sleep(0.15)
+            wait_for_callback(home / "completions.jsonl", len(expected_replies))
             assert Fake.count == 3
             assert Fake.forwarded == reminder
             if route == "human":
@@ -575,6 +585,7 @@ trust_level = "trusted"
                     if action == "share":
                         assert Fake.forwarded and Fake.count == initial + 1
                         expected_replies.append(r["params"]["turn"]["id"])
+                        wait_for_callback(home / "completions.jsonl", len(expected_replies))
                     else:
                         assert Fake.count == initial
 
