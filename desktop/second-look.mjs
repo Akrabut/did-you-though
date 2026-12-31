@@ -116,8 +116,7 @@ function renderCard(host, note, onFollowUp, css) {
   const copy = node("button", "copy-finding");
   copy.type = "button";
   function copied(done) {
-    copy.title = done ? "Copied" : "Copy finding";
-    copy.setAttribute("aria-label", copy.title);
+    copy.setAttribute("aria-label", done ? "Copied" : "Copy finding");
     copy.replaceChildren(icon(done ? "check" : "copy"));
   }
   copied(false);
@@ -384,6 +383,22 @@ async function followUp(host, action, draft, lifetime) {
 }
 
 const globalStyles = `
+  [data-second-look-tip] {
+    position: fixed; inset: auto; margin: 0; pointer-events: none; user-select: none;
+    box-sizing: border-box; width: max-content; max-width: calc(100vw - 16px);
+    overflow-wrap: anywhere; text-align: center;
+    padding: var(--tooltip-padding-block, 5px) var(--tooltip-padding-inline, 12px);
+    color: var(--tooltip-text-color, var(--color-text-tooltip, CanvasText));
+    background: var(--tooltip-background-color, var(--color-background-tooltip, Canvas));
+    border: 1px solid var(--tooltip-border-color, var(--color-border-tooltip, ButtonBorder));
+    border-radius: var(--tooltip-border-radius, 1rem);
+    box-shadow: var(--tooltip-box-shadow, var(--shadow-tooltip, none));
+    font-family: var(--font-ui-family, var(--font-sans, inherit));
+    font-size: var(--tooltip-font-size, var(--text-sm, .9rem));
+    font-weight: var(--tooltip-font-weight, 430);
+    line-height: var(--tooltip-line-height, 1.3);
+    letter-spacing: var(--tooltip-letter-spacing, normal);
+  }
   [data-thread-scroll-footer] [data-second-look-original] { display: none !important }
   [data-thread-scroll-footer] [data-second-look-card] {
     display: block; min-width: 0; width: 100%; white-space: normal;
@@ -414,18 +429,15 @@ const globalStyles = `
       }
       & button[aria-label="Hook stats"] {
         display: none; pointer-events: auto; position: absolute; align-items: center;
-        inset-inline-end: 12px; bottom: 10px; gap: 5px; width: auto; height: 31px;
-        padding: 5px 8px; border-radius: 8px; white-space: nowrap;
-        font-family: inherit; font-size: var(--text-xs, .875em); line-height: 1.35;
+        inset-inline-end: 12px; bottom: 10px; justify-content: center;
+        width: 31px; height: 31px; padding: 6px; border-radius: 8px;
         color: var(--color-text-secondary, inherit); opacity: 1;
-        &::after { content: "Hook stats" }
         &:is(:hover,:focus-visible,:active) {
           color: var(--color-text-primary, inherit);
           background: var(--color-background-primary-ghost-hover, color-mix(in srgb, currentColor 8%, transparent));
         }
-        &:active::after {
-          content: "Opening…"; color: var(--codex-theme-accent-text, var(--color-text-accent, currentColor));
-        }
+        &:active { color: var(--codex-theme-accent-text, var(--color-text-accent, currentColor)) }
+        &:active svg { scale: .88 }
       }
     }
     &:has([data-second-look-open]) > :last-child button[aria-label="Hook stats"] {
@@ -517,7 +529,7 @@ const cardStyles = `
     display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
     border-top: 1px solid var(--line); padding: 9px 0 10px;
   }
-  :host(:nth-child(2):last-child) .actions { padding-inline-end: 8em }
+  :host(:nth-child(2):last-child) .actions { padding-inline-end: 40px }
   .action {
     padding: 6px 10px; min-height: 31px; border-radius: 9px; gap: 7px;
     font-size: var(--sl-small); line-height: 1.35; font-weight: 500; color: var(--muted);
@@ -535,7 +547,6 @@ const cardStyles = `
     width: 100%; height: 72px; font: inherit; user-select: text;
   }
   @container second-look (width < 36em) {
-    :host(:nth-child(2):last-child) .actions { padding-inline-end: 0; padding-block-end: 48px }
     .disclosure { grid-template-columns: auto 1fr auto; row-gap: 5px; padding-block: 11px }
     .summary { grid-column: 1/-1; grid-row: 2; box-shadow: none; margin: 0; padding: 0 }
     .toggle { grid-column: 3; grid-row: 1 }
@@ -572,11 +583,71 @@ function install(parse, render, follow, styles, componentStyles) {
   sheet.replaceSync(styles);
   globalThis[key]?.();
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+
+  // The native stats button already owns a Codex tooltip. Use a nonmodal
+  // top-layer hint for the other icons so the scrolling banner can't clip it.
+  const tip = document.createElement("div");
+  tip.setAttribute("data-second-look-tip", "");
+  tip.setAttribute("role", "tooltip");
+  tip.popover = "manual";
+  let owner, pending, timer;
+  function hideHint() {
+    clearTimeout(timer);
+    pending?.abort();
+    tip.remove();
+    owner = null;
+  }
+  function hint(button, label, anchor = button) {
+    if (!button || button.title) return;
+    function hide() { if (owner === button) hideHint(); }
+    function show(event) {
+      const keyboard = event.type === "focus";
+      if (event.pointerType === "touch" || (keyboard && !button.matches(":focus-visible"))) return;
+      hideHint();
+      owner = button;
+      pending = new AbortController();
+      const options = { signal: pending.signal, capture: true };
+      for (const type of ["pointerdown", "keydown", "scroll", "resize", "blur"])
+        window.addEventListener(type, hide, options);
+      timer = setTimeout(() => {
+        const active = keyboard ? button.matches(":focus-visible") : anchor.matches(":hover");
+        if (!active || !anchor.isConnected || !anchor.getClientRects().length ||
+          button.hasAttribute("aria-describedby"))
+          return hide();
+        tip.textContent = label();
+        document.body.append(tip);
+        tip.showPopover();
+        const rect = anchor.getBoundingClientRect();
+        const { width, height } = tip.getBoundingClientRect();
+        const x = rect.left + (rect.width - width) / 2;
+        const above = rect.top - height - 4;
+        tip.style.left = Math.max(8, Math.min(x, innerWidth - width - 8)) + "px";
+        tip.style.top = (above >= 6 ? above : rect.bottom + 4) + "px";
+      }, keyboard ? 0 : 350);
+    }
+    anchor.addEventListener("pointerenter", show);
+    anchor.addEventListener("pointerleave", hide);
+    button.addEventListener("focus", show);
+    button.addEventListener("blur", hide);
+    return () => {
+      hide();
+      anchor.removeEventListener("pointerenter", show);
+      anchor.removeEventListener("pointerleave", hide);
+      button.removeEventListener("focus", show);
+      button.removeEventListener("blur", hide);
+    };
+  }
+  const dismissHints = new Map();
   function remove(p) {
-    const { host, status, list } = cards.get(p);
+    const { host, status, list, clearHints } = cards.get(p);
+    for (const clear of clearHints) clear?.();
     host.remove();
     if (!list.querySelector("[data-second-look-card]")) list.removeAttribute("data-second-look-list");
-    if (!status.querySelector("[data-second-look-card]")) status.removeAttribute("data-second-look-banner");
+    if (!status.querySelector("[data-second-look-card]")) {
+      dismissHints.get(status)?.();
+      dismissHints.delete(status);
+      status.removeAttribute("data-second-look-banner");
+    }
     p.removeAttribute("data-second-look-original");
     cards.delete(p);
   }
@@ -588,7 +659,8 @@ function install(parse, render, follow, styles, componentStyles) {
     if (old && old.raw === raw && old.host.parentElement === p.parentElement) return;
     if (old) remove(p);
     // The native hook banner may also contain warnings from other plugins.
-    if (!status.querySelector('button[aria-label="Dismiss hook warning"]')) return;
+    const dismiss = status.querySelector('button[aria-label="Dismiss hook warning"]');
+    if (!dismiss) return;
     const note = parse(raw);
     if (!note) return;
     const host = document.createElement("div");
@@ -599,7 +671,15 @@ function install(parse, render, follow, styles, componentStyles) {
     const list = p.parentElement;
     status.setAttribute("data-second-look-banner", "");
     list.setAttribute("data-second-look-list", "");
-    cards.set(p, { host, raw, status, list });
+    const toggle = host.shadowRoot.querySelector(".disclosure");
+    const copy = host.shadowRoot.querySelector(".copy-finding");
+    const clearHints = [
+      hint(toggle, () => toggle.getAttribute("aria-expanded") === "true" ? "Collapse" : "Expand",
+        toggle.querySelector(".toggle")),
+      hint(copy, () => copy.getAttribute("aria-label")),
+    ];
+    if (!dismissHints.has(status)) dismissHints.set(status, hint(dismiss, () => "Dismiss warning"));
+    cards.set(p, { host, raw, status, list, clearHints });
   }
   function scan(root) {
     if (root.matches(paragraph)) inspect(root);

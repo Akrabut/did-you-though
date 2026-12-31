@@ -6,7 +6,9 @@ This optional local add-on uses an existing installation of [Codex Full Width](h
 
 Click the summary or press Enter or Space on it. The card opens upward from the composer. The chevron points up to expand and down to collapse. Escape also collapses it. **Copy finding** in the upper right copies the summary and all details as Markdown, including when closed. The checkmark stays inside the card.
 
-The card follows the app’s active text, code, accent, surface and border settings, including custom fonts and sizes. The expanded footer keeps Codex’s original **Hook stats** control at the lower right. Pressing it gives immediate feedback while the native dialog opens. A banner shared with other hook warnings keeps Codex’s own button layout.
+Hover over an icon or focus it with the keyboard to see its action. The chevron’s tooltip changes from **Expand** to **Collapse** when the card opens. The expanded footer keeps Codex’s original **Hook stats** icon and tooltip at the lower right. Pressing it gives immediate feedback while the native dialog opens. A banner shared with other hook warnings keeps Codex’s own button layout.
+
+The card and tooltips follow the app’s active theme, including custom fonts, sizes, colors and accents.
 
 | Action | Destination |
 | --- | --- |

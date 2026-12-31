@@ -552,3 +552,61 @@ for (const workspace of ["hidden", "showing a file"]) {
     assert.deepEqual(await page.evaluate(() => window.count), { new: 0, side: 1, sent: 0 });
   });
 }
+
+test("icon hints explain the actual action without overlaying the text or duplicating native stats", async t => {
+  const { page, card, toggle } = await fixture(t, { width: 360 });
+  const arrow = card.locator(".toggle");
+  const copy = card.locator(".copy-finding");
+  const dismiss = page.locator('button[aria-label="Dismiss hook warning"]');
+  const stats = page.locator('button[aria-label="Hook stats"]');
+  const tooltip = page.getByRole("tooltip");
+  async function expectHint(control, label) {
+    await control.hover();
+    await tooltip.waitFor();
+    assert.equal(await tooltip.textContent(), label);
+    const rect = await tooltip.boundingBox();
+    assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 360);
+    assert.equal(await tooltip.evaluate(e => e.matches(":popover-open")), true);
+  }
+  await expectHint(arrow, "Expand");
+  await arrow.click();
+  await tooltip.waitFor({ state: "detached" });
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  await page.mouse.move(0, 0);
+  await expectHint(arrow, "Collapse");
+  await expectHint(copy, "Copy finding");
+  assert.equal(await copy.getAttribute("title"), null);
+  await expectHint(dismiss, "Dismiss warning");
+  assert.equal(await stats.evaluate(b => getComputedStyle(b, "::after").content), "none");
+  assert.ok((await stats.boundingBox()).width <= 32);
+  await stats.hover();
+  await page.waitForTimeout(420);
+  assert.equal(await tooltip.count(), 0);
+  await card.locator(".summary").hover();
+  await page.waitForTimeout(420);
+  assert.equal(await tooltip.count(), 0);
+  await expectHint(copy, "Copy finding");
+  await page.evaluate(() => globalThis[Symbol.for("second-look.desktop")]());
+  assert.equal(await tooltip.count(), 0);
+  await dismiss.hover();
+  await page.waitForTimeout(400);
+  assert.equal(await tooltip.count(), 0);
+});
+
+test("keyboard focus and Escape control hints, including across a warning replacement", async t => {
+  const { page, card } = await fixture(t);
+  const tooltip = page.getByRole("tooltip");
+  await page.locator("#menu").focus();
+  await page.keyboard.press("Tab");
+  await tooltip.waitFor();
+  assert.equal(await tooltip.textContent(), "Expand");
+  await page.keyboard.press("Tab");
+  await page.getByRole("tooltip", { name: "Copy finding" }).waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await tooltip.count(), 0);
+  await page.keyboard.press("Tab");
+  await page.getByRole("tooltip", { name: "Dismiss warning" }).waitFor();
+  await page.locator(".messages > p").evaluate(p => { p.textContent = "Other hook"; });
+  await card.waitFor({ state: "detached" });
+  assert.equal(await tooltip.count(), 0);
+});
