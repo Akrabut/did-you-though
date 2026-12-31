@@ -105,6 +105,14 @@ fn raw_blocks(path: &Path, home: &Path, e: &Event) -> io::Result<Source> {
     let mut turn = None;
     let mut verified = false;
     let mut recorded = false;
+    // A Bash call nested inside exec can have a child ID but no parent ID.
+    // Use only the completion metadata to bind it to one open exec call.
+    // The event's output is never a source of evidence.
+    let nested_shell = e.hook_event_name == "PostToolUse"
+        && e.tool_name == "Bash"
+        && e.tool_use_id.starts_with("exec-")
+        && e.parent_tool_use_id.is_none();
+    let mut open_exec = std::collections::HashMap::<String, bool>::new();
     let mut model = String::new();
     let mut provider = String::new();
     let mut line = Vec::new();
@@ -151,25 +159,50 @@ fn raw_blocks(path: &Path, home: &Path, e: &Event) -> io::Result<Source> {
             Some("turn_context") => {
                 turn = p["turn_id"].as_str().map(str::to_owned);
                 model = p["model"].as_str().unwrap_or_default().to_owned();
+                open_exec.clear();
+            }
+            Some("event_msg")
+                if open_exec.len() == 1
+                    && p["type"] == "item_completed"
+                    && p["thread_id"] == e.session_id
+                    && p["turn_id"] == e.turn_id
+                    && p["item"]["type"] == "CommandExecution"
+                    && p["item"]["id"] == e.tool_use_id =>
+            {
+                if let Some(matched) = open_exec.values_mut().next() {
+                    *matched = true;
+                }
             }
             Some("response_item") if p["channel"] != "analysis" && p["phase"] != "analysis" => {
+                let call_id = p["call_id"].as_str().filter(|s| !s.is_empty());
                 let (role, body) = match (p["type"].as_str(), p["role"].as_str()) {
                     (Some("message"), Some("user")) => ('U', visible(&p["content"])),
                     (Some("message"), Some("assistant")) => ('A', visible(&p["content"])),
                     (Some("function_call_output" | "custom_tool_call_output"), _) => {
                         // Nested tools such as a patch inside a shell call can be
                         // represented by the parent result in the model transcript.
-                        if p["call_id"].as_str().is_some_and(|id| {
-                            !id.is_empty()
+                        let text = visible(&p["output"]);
+                        if let Some(id) = call_id {
+                            let nested = p["type"] == "custom_tool_call_output"
+                                && open_exec.remove(id) == Some(true);
+                            recorded |= text.is_some()
+                                && turn.as_ref() == Some(&e.turn_id)
                                 && (id == e.tool_use_id
-                                    || Some(id) == e.parent_tool_use_id.as_deref())
-                        }) {
-                            recorded = true;
+                                    || Some(id) == e.parent_tool_use_id.as_deref()
+                                    || nested);
                         }
-                        ('R', visible(&p["output"]))
+                        ('R', text)
                     }
                     (Some("function_call" | "custom_tool_call"), _) => {
                         let name = p["name"].as_str().unwrap_or("");
+                        if nested_shell
+                            && turn.as_ref() == Some(&e.turn_id)
+                            && name == "exec"
+                            && p["type"] == "custom_tool_call"
+                            && let Some(id) = call_id
+                        {
+                            open_exec.insert(id.to_owned(), false);
+                        }
                         let arg = if matches!(name, "exec_command" | "shell_command") {
                             // Unwrap the recorded shell input so that a nested
                             // patch can be cited verbatim, including quotes.

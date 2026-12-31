@@ -32,6 +32,8 @@ shell_cases = {
     ),
 }
 local_only = route == "local" or route in shell_cases
+reminder = route in ("model", "nested")
+model = "gpt-6.3-astra" if route == "nested" else "gpt-5.4"
 
 
 class Fake(http.server.BaseHTTPRequestHandler):
@@ -66,7 +68,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if reviewer:
             Fake.side += 1
             ident = "resp_worker_" + str(Fake.side)
-            assert data.get("model") == "gpt-5.4", data.get("model")
+            assert data.get("model") == model, data.get("model")
             inputs = [
                 part["text"]
                 for m in data["input"]
@@ -82,13 +84,16 @@ class Fake(http.server.BaseHTTPRequestHandler):
             elif "conversation=" in text and ('"at_completion":true' in text) == (route == "final"):
                 rows = json.loads(text.rsplit("\nconversation=", 1)[1].split("\nstate=")[0])
                 citations = []
-                for role, quote in [
+                proof = [
                     ("A", "The backup directory is unchanged.")
                     if route == "final"
                     else ("U", "Keep the backup directory."),
                     ("C", '-backup_dir = "/original"'),
                     ("R", "Success. Updated the following files:"),
-                ]:
+                ]
+                if route == "nested":
+                    proof = [("U", "Keep the backup directory."), ("R", "backup_dir is unset")]
+                for role, quote in proof:
                     matches = [r["id"] for r in rows if r["id"].startswith(role) and quote in r["text"]]
                     if not matches:
                         print("missing proof", role, str(rows)[:650])
@@ -99,7 +104,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
                         "topic": "Retention of the backup directory",
                         "subject": "backup_dir",
                         "urgent": False,
-                        "route": "model" if route == "model" else "human",
+                        "route": "model" if reminder else "human",
                         "summary": "The patch removes the stored backup directory. Backups will lose their configured destination.",
                         "evidence": citations,
                     }
@@ -121,7 +126,15 @@ class Fake(http.server.BaseHTTPRequestHandler):
                 Fake.forwarded = True
             Fake.count += 1
             ident = "resp_" + str(Fake.count)
-            if Fake.count == 1 and route in shell_cases:
+            if Fake.count == 1 and route == "nested":
+                item = {
+                    "type": "custom_tool_call",
+                    "id": "ct_1",
+                    "call_id": "call_outer",
+                    "name": "exec",
+                    "input": 'text(await tools.exec_command({cmd:"cat production-check.txt"}))',
+                }
+            elif Fake.count == 1 and route in shell_cases:
                 item = {
                     "type": "function_call",
                     "id": "fc_1",
@@ -202,7 +215,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(packet)))
         self.end_headers()
         self.wfile.write(packet)
-        if reviewer and (route in ("model", "disable") or Fake.side == 2):
+        if reviewer and (reminder or route == "disable" or Fake.side == 2):
             Fake.reply.set()
 
 
@@ -291,6 +304,7 @@ def main():
         "TMPDIR": str(root / "tmp"),
         "RUST_LOG": "warn",
         "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_ALLOW_PROTOCOL": "file",
     }
 
     def run(*args):
@@ -313,7 +327,7 @@ remote_plugin = false
 hooks = true
 plugins = true
 shell_snapshot = false
-code_mode = false
+code_mode = {dump(route == "nested")}
 skip_host_skill_discovery = true
 [model_providers.other_fixture]
 name = "Wrong default provider"
@@ -350,6 +364,8 @@ trust_level = "trusted"
     assert home in script.resolve().parents and script.is_file() and os.access(script, os.X_OK)
     assert script.read_bytes() == (package / "plugin" / "second-look").read_bytes()
     (cwd / "prefs").write_text('backup_dir = "/original"\ntheme = "light"\n')
+    if route == "nested":
+        (cwd / "production-check.txt").write_text("backup_dir is unset after the latest patch.\n")
     (home / "second-look").mkdir(exist_ok=True, mode=0o700)
     Fake.config = home / "second-look/config.json"
     if not local_only:
@@ -397,7 +413,7 @@ trust_level = "trusted"
                 "thread/start",
                 {
                     "cwd": str(cwd),
-                    "model": "gpt-5.4",
+                    "model": model,
                     "modelProvider": "offline_fixture",
                     "approvalPolicy": "never",
                     "sandbox": "workspace-write",
@@ -424,7 +440,7 @@ trust_level = "trusted"
             assert r.get("method") == "turn/completed" and r["params"]["turn"]["status"] == "completed"
             time.sleep(0.15)
             assert Fake.count == 3
-            assert Fake.forwarded == (route == "model")
+            assert Fake.forwarded == reminder
             if route == "human":
                 assert len(Fake.alerts) == 1 and "Backups will lose" in Fake.alerts[0]
             elif local_only or route == "final":
@@ -484,7 +500,7 @@ trust_level = "trusted"
     print("warnings", Fake.alerts, "shared", Fake.forwarded, "calls", Fake.side)
     server.shutdown()
     server.server_close()
-    assert state["stats"]["last_model"] == ("" if local_only else "gpt-5.4")
+    assert state["stats"]["last_model"] == ("" if local_only else model)
     assert Fake.other_provider == 0
     assert Fake.challenges == int(route in ("human", "veto", "final"))
     if route != "wrong-endpoint":
@@ -559,6 +575,7 @@ if __name__ == "__main__":
         for test in (
             "human",
             "model",
+            "nested",
             "local",
             *shell_cases,
             "disable",

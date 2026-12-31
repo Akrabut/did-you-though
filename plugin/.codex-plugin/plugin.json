@@ -1,6 +1,6 @@
 {
   "name": "second-look",
-  "version": "0.3.0",
+  "version": "0.3.1-local.1",
   "description": "Surface consequential decisions for the user and quietly flag fixable gaps to Codex. Local checks by default. Opt in to reviews with the active model.",
   "hooks": "./hooks/hooks.json",
   "interface": {

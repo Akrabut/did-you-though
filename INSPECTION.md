@@ -60,6 +60,8 @@ To disable model review during a task, set `local_only` or submit `second-look o
 
 ## What the reviewer sees
 
+For shell commands inside `exec` without an explicit parent ID, the local 0.3.1 build uses the matching command completion in the same thread and turn to identify a single open `exec` call. The reviewer can see only the recorded, visible result of that call. It skips this background check if the parent is ambiguous or the visible result is missing.
+
 The [reader](src/evidence.rs) checks that the transcript belongs to the current local session and turn. It prioritizes the initial goal, recent directions and earlier constraints. It selects roughly 100 KB of visible text from the user, assistant and tools, plus focus preferences, previous notes and instructions. It reads older records for user goals and boundaries, and retains more detail from the most recent 8 MiB of the log. If a nested tool is represented by its parent shell command, the reader uses that recorded result. It never substitutes the raw unflushed tool response.
 
 Long records can be clipped or skipped. Common credential formats are filtered, but private content may survive filtering. Tool output can be misleading. An exact quote proves where text came from. The judgment about its meaning can still be wrong.

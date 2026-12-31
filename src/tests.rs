@@ -985,6 +985,56 @@ fn parent_receipt_uses_only_recorded_visible_content() {
 }
 
 #[test]
+fn match_a_nested_shell_only_to_its_visible_exec_result() {
+    use std::io::Write;
+    let (dir, _) = start();
+    let wrapper = |id: &str| json!({"type":"custom_tool_call","name":"exec","call_id":id,"input":"text(await tools.exec_command(...))"});
+    let output = |id: &str| json!({"type":"custom_tool_call_output","call_id":id,"output":[{"type":"input_text","text":"Visible to the model."}]});
+    let completed = json!({"type":"event_msg","payload":{"type":"item_completed","turn_id":"turn-1","thread_id":"fake-1",
+        "item":{"type":"CommandExecution","id":"exec-first","aggregated_output":"PRIVATE_EVENT"}}});
+    let read = |calls: &[Value], event: Value, result: Value| {
+        let mut e = transcript_fixture(dir.path(), "shell.jsonl", calls);
+        let mut f = fs::OpenOptions::new()
+            .append(true)
+            .open(e.transcript_path.as_ref().unwrap())
+            .unwrap();
+        writeln!(f, "{event}").unwrap();
+        writeln!(f, "{}", json!({"type":"response_item","payload":result})).unwrap();
+        e.hook_event_name = "PostToolUse".into();
+        e.tool_name = "Bash".into();
+        e.tool_use_id = "exec-first".into();
+        e.tool_response = json!("PRIVATE_HOOK");
+        Packet::read(&e, dir.path())
+    };
+    let calls = [wrapper("parent")];
+    let packet = read(&calls, completed.clone(), output("parent")).unwrap();
+    let text = model::prompt(&packet, &[], "", false);
+    assert!(text.contains("Visible to the model.") && !text.contains("PRIVATE"));
+    for field in [
+        "/payload/thread_id",
+        "/payload/turn_id",
+        "/payload/item/id",
+        "/payload/item/type",
+    ] {
+        let mut wrong = completed.clone();
+        *wrong.pointer_mut(field).unwrap() = json!("other");
+        assert!(read(&calls, wrong, output("parent")).is_err(), "{field}");
+    }
+    assert!(read(&calls, completed.clone(), output("unrelated")).is_err());
+    assert!(
+        read(
+            &[wrapper("parent"), wrapper("parallel")],
+            completed.clone(),
+            output("parent")
+        )
+        .is_err()
+    );
+    let mut hidden = output("parent");
+    hidden["output"] = json!([{"type":"image","data":"PRIVATE_IMAGE"}]);
+    assert!(read(&calls, completed, hidden).is_err());
+}
+
+#[test]
 fn new_harm_on_a_known_object_requires_new_evidence() {
     let mut state = Session::default();
     let mut f = sample().1;
